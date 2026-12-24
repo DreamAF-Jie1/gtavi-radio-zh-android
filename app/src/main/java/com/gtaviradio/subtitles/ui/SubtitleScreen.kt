@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -37,6 +38,9 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Visibility
@@ -120,6 +124,7 @@ fun SubtitleScreen(
     ) {
         if (effectivePackId.isEmpty()) null
         else StationMediaCatalog.resolveStationVisual(
+            context = context,
             packId = effectivePackId,
             stationEn = uiState.stationEn,
             stationZh = uiState.stationZh,
@@ -256,6 +261,7 @@ fun SubtitleScreen(
                         if (!settings.pureBlackMode && stationVisual != null) {
                             StationBadgePanel(
                                 visual = stationVisual,
+                                packId = effectivePackId,
                                 compact = hudOnLeft && hasPoliceHud
                             )
                         }
@@ -462,6 +468,7 @@ private fun MainSubtitleList(
 @Composable
 private fun StationBadgePanel(
     visual: StationVisualInfo,
+    packId: String,
     compact: Boolean
 ) {
     val context = LocalContext.current
@@ -493,8 +500,42 @@ private fun StationBadgePanel(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
+        } else {
+            // 统一磨砂圆角大图标兜底（路人对话 / 无归属歌曲 / 未知电台，杜绝左侧光秃秃跳动）
+            val fallbackIcon = when (packId) {
+                "music" -> Icons.Outlined.MusicNote
+                "npc" -> Icons.Outlined.Forum
+                else -> Icons.Outlined.Radio
+            }
+            val fallbackTint = when (packId) {
+                "music" -> Color(0xFFFFE082)
+                "npc" -> Color(0xFF80F2C2)
+                else -> Color(0xFF7DD3FC)
+            }
+            Box(
+                modifier = Modifier
+                    .size(logoSize)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                fallbackTint.copy(alpha = 0.16f),
+                                Color.White.copy(alpha = 0.04f)
+                            )
+                        )
+                    )
+                    .border(1.dp, fallbackTint.copy(alpha = 0.28f), RoundedCornerShape(24.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = fallbackIcon,
+                    contentDescription = visual.titleZh,
+                    tint = fallbackTint.copy(alpha = 0.88f),
+                    modifier = Modifier.size(if (compact) 52.dp else 78.dp)
+                )
+            }
         }
+        Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
         Text(
             text = visual.titleZh,
             color = Color.White.copy(alpha = 0.94f),
@@ -620,14 +661,19 @@ private fun BottomQuickDock(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 124.dp)
             )
             if (uiState.isRunning) {
-                val normLevel = ((uiState.levelDb + 75f) / 60f).coerceIn(0f, 1f)
-                val clipping = uiState.levelDb > -1.0f
+                val normLevel = ((uiState.levelDb + 75f) / 75f).coerceIn(0f, 1f)
+                val levelColor = when {
+                    uiState.levelDb > -3.0f -> Color(0xFFEF4444)  // 接近/已削顶：红
+                    uiState.levelDb >= -32.0f -> Color(0xFF34D399) // 黄金甜点区：绿
+                    else -> Color(0xFFFBBF24)                     // 偏小：黄
+                }
                 Box(
                     modifier = Modifier
-                        .width(40.dp)
+                        .width(42.dp)
                         .height(5.dp)
                         .clip(RoundedCornerShape(3.dp))
                         .background(Color.White.copy(alpha = 0.14f))
@@ -636,15 +682,18 @@ private fun BottomQuickDock(
                         modifier = Modifier
                             .fillMaxWidth(normLevel)
                             .height(5.dp)
-                            .background(if (clipping) Color(0xFFEF4444) else dotColor.copy(alpha = 0.9f))
+                            .background(levelColor)
                     )
                 }
-                if (uiState.matchMs > 0f) {
+                val totalAtten = (settings.inputAttenuationDb + uiState.autoLimiterDb).toInt()
+                val attenTag = if (totalAtten < 0) "${totalAtten}dB · " else ""
+                if (uiState.matchMs > 0f || totalAtten < 0) {
                     val modeTag = if (uiState.effectiveDualSession) "双路 · " else ""
                     Text(
-                        text = "$modeTag${uiState.matchMs.toInt()}ms",
-                        color = Color.White.copy(alpha = 0.48f),
-                        fontSize = 11.5.sp
+                        text = "$modeTag$attenTag${uiState.matchMs.toInt()}ms",
+                        color = Color.White.copy(alpha = 0.52f),
+                        fontSize = 11.5.sp,
+                        maxLines = 1
                     )
                 }
             }
@@ -855,15 +904,16 @@ private fun LyricCueItem(
             )
         }
         if (enLine.isNotBlank()) {
-            if (zhLine.isNotBlank()) Spacer(Modifier.height(4.dp))
+            if (zhLine.isNotBlank()) Spacer(Modifier.height(6.dp))
+            val enSp = (if (zhLine.isNotBlank()) settings.fontSizeSp * 0.72f else settings.fontSizeSp) * scale
             Text(
                 text = enLine,
                 style = TextStyle(
                     color = baseColor.copy(alpha = if (zhLine.isNotBlank()) 0.80f else 1.0f),
-                    fontSize = ((if (zhLine.isNotBlank()) settings.fontSizeSp * 0.72f else settings.fontSizeSp) * scale).sp,
+                    fontSize = enSp.sp,
                     fontWeight = if (isActive && zhLine.isBlank()) FontWeight.Bold else FontWeight.Normal,
                     shadow = shadow,
-                    lineHeight = (settings.fontSizeSp * scale * 0.96f).sp
+                    lineHeight = (enSp * 1.32f).sp
                 ),
                 textAlign = TextAlign.Center
             )

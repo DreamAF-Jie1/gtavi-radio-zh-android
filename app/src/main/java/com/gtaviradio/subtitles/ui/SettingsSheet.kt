@@ -458,6 +458,13 @@ private fun SettingsTabBody(
                         onSelect = { idx -> onUpdate { it.copy(hudPositionLeft = idx == 0) } }
                     )
                     Spacer(Modifier.height(8.dp))
+                    SliderRow(
+                        label = "警情状态卡保留时长（路障/支援独立消失）",
+                        valueText = "${settings.hudCardRetentionSec.roundToInt()} 秒",
+                        value = settings.hudCardRetentionSec,
+                        range = 60f..300f,
+                        onChange = { v -> onUpdate { it.copy(hudCardRetentionSec = (v / 15f).roundToInt() * 15f) } }
+                    )
                 }
                 SliderRow(
                     label = "警用播报保留时长（最近 3 条独立计时）",
@@ -537,10 +544,53 @@ private fun SettingsTabBody(
                 }
             }
 
+            SettingsCard("输入 dB 压限与衰减（防削顶核心模块）") {
+                val lvl = uiState.levelDb
+                val (lvlLabel, lvlColor) = when {
+                    lvl > -3.0f -> "偏高/易削顶（${String.format("%.1f", lvl)} dBFS）" to Color(0xFFF87171)
+                    lvl >= -32.0f -> "黄金甜点区（${String.format("%.1f", lvl)} dBFS）" to Color(0xFF4ADE80)
+                    else -> "偏小/静音（${String.format("%.1f", lvl)} dBFS）" to Color(0xFFFBBF24)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("实时输入电平", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp)
+                    Text(lvlLabel, color = lvlColor, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                ToggleRow(
+                    label = "自动压限稳幅（高于 -10 dB 自动往下压至 -16 dB）",
+                    checked = settings.autoLevelLimiter,
+                    onCheckedChange = { c -> onUpdate { it.copy(autoLevelLimiter = c) } }
+                )
+                if (settings.autoLevelLimiter && uiState.autoLimiterDb < -0.5f) {
+                    Text(
+                        text = "当前自动压限生效中：${String.format("%.1f", uiState.autoLimiterDb)} dB",
+                        color = Color(0xFF38BDF8),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                }
+                SliderRow(
+                    label = "手动输入衰减 (Input Pad)",
+                    valueText = "${settings.inputAttenuationDb.roundToInt()} dB",
+                    value = settings.inputAttenuationDb,
+                    range = -36f..0f,
+                    onChange = { v -> onUpdate { it.copy(inputAttenuationDb = v.roundToInt().toFloat()) } }
+                )
+                Text(
+                    text = "注：可从软件数字域最高下压 -36 dB（叠加自动压限最高 -46 dB）；若前端模拟输出已在进 USB 声卡前被硬件 ADC 削平，建议在线上串一个无源 3.5mm 音量旋钮。",
+                    color = Color.White.copy(alpha = 0.54f),
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+            }
+
             SettingsCard("音频输入与增益") {
                 if (uiState.isExternalWiredInput) {
                     Text(
-                        text = "已检测到外接有线/USB 输入：软件增益已自动钳制 ≤ 1.0x 防削顶（理想电平 -25 ~ -12 dBFS）。",
+                        text = "已检测到外接有线/USB 输入：优先 32-bit 浮点采集且基础增益上限已锁定 ≤ 1.0x。",
                         color = Color(0xFF4ADE80),
                         fontSize = 12.sp,
                         modifier = Modifier.padding(bottom = 8.dp)
@@ -548,10 +598,10 @@ private fun SettingsTabBody(
                 }
                 SliderRow(
                     label = "输入软件增益",
-                    valueText = "${String.format("%.1f", settings.micGain)}x",
+                    valueText = "${String.format("%.2f", settings.micGain)}x",
                     value = settings.micGain,
-                    range = 0.2f..6.0f,
-                    onChange = { v -> onUpdate { it.copy(micGain = (v * 10f).roundToInt() / 10f) } }
+                    range = 0.05f..6.0f,
+                    onChange = { v -> onUpdate { it.copy(micGain = (v * 20f).roundToInt() / 20f) } }
                 )
                 SliderRow(
                     label = "静音门限",

@@ -170,8 +170,10 @@ object StationMediaCatalog {
 
     private val bitmapCache = ConcurrentHashMap<String, ImageBitmap>()
     @Volatile private var agencyIndexLoaded = false
+    @Volatile private var songMapLoaded = false
     private val enIndex = HashMap<String, ArrayList<AgencyEntry>>()
     private val zhEntries = ArrayList<ZhAgencyEntry>()
+    private val songStationBySlug = HashMap<String, String>()
 
     private data class AgencyEntry(
         val tokens: List<String>,
@@ -221,7 +223,67 @@ object StationMediaCatalog {
         }.getOrNull()
     }
 
+    @Synchronized
+    private fun ensureSongMap(context: Context) {
+        if (songMapLoaded) return
+        songMapLoaded = true
+        runCatching {
+            context.assets.open("logos/song_stations.txt").bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    val idx = line.indexOf('|')
+                    if (idx > 0 && idx + 1 < line.length) {
+                        songStationBySlug[line.substring(0, idx)] = line.substring(idx + 1).trim()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun toSongSlug(raw: String): String {
+        val cleaned = raw
+            .replace("♪", "")
+            .replace("’", "")
+            .replace("'", "")
+            .replace("‘", "")
+            .trim()
+            .lowercase()
+        val sb = StringBuilder(cleaned.length)
+        var lastUnderscore = true
+        for (ch in cleaned) {
+            if (ch in 'a'..'z' || ch in '0'..'9') {
+                sb.append(ch)
+                lastUnderscore = false
+            } else if (!lastUnderscore) {
+                sb.append('_')
+                lastUnderscore = true
+            }
+        }
+        return sb.toString().trim('_')
+    }
+
+    fun lookupSongStation(context: Context, title: String, stationZh: String, stationEn: String): String? {
+        ensureSongMap(context)
+        val candidates = listOf(title, stationZh, stationEn)
+        for (raw in candidates) {
+            if (raw.isBlank()) continue
+            val slug = toSongSlug(raw)
+            if (slug.isNotEmpty()) {
+                songStationBySlug[slug]?.let { return it }
+            }
+            // 去除括号后缀如 (Remix) / (feat. xxx) 再试一次
+            val stripped = raw.replace(Regex("\\s*[\\(\\[].*?[\\)\\]]"), "").trim()
+            if (stripped != raw && stripped.isNotEmpty()) {
+                val slug2 = toSongSlug(stripped)
+                if (slug2.isNotEmpty()) {
+                    songStationBySlug[slug2]?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
     fun resolveStationVisual(
+        context: Context,
         packId: String,
         stationEn: String,
         stationZh: String,
@@ -250,13 +312,33 @@ object StationMediaCatalog {
                 isSquareArtwork = false
             )
         }
-        val probe = "$stationEn $stationZh $trackTitle".lowercase()
+        // 音乐库：优先用 787 首歌曲静态映射反查真实所属电台！
+        val mappedSongStation = if (packId == "music") {
+            lookupSongStation(context, trackTitle, stationZh, stationEn)
+        } else null
+
+        val probe = "${mappedSongStation.orEmpty()} $stationEn $stationZh $trackTitle".lowercase()
         val logo = logoKeywords.firstOrNull { probe.contains(it.first) }?.second
-        val normEn = stationEn.trim().lowercase().replace("’", "'").replace("‘", "'")
-        val officialZh = stationZhNames[normEn] ?: stationZh.ifBlank {
-            if (packId == "music") "电台音乐" else "电台节目"
+        val effectiveStationEn = mappedSongStation ?: stationEn
+        val normEn = effectiveStationEn.trim().lowercase().replace("’", "'").replace("‘", "'")
+        val officialZh = if (packId == "music") {
+            val songTitle = trackTitle.ifBlank { stationZh }.ifBlank { "电台音乐" }
+            if (songTitle.startsWith("♪")) songTitle else "♪ $songTitle"
+        } else {
+            stationZhNames[normEn] ?: stationZh.ifBlank { "电台节目" }
         }
-        val displayEn = stationEn.ifBlank { trackTitle }
+        val displayEn = if (packId == "music") {
+            val stationLabel = mappedSongStation?.let { stationZhNames[it.lowercase()] ?: it }
+            val artist = stationEn.trim()
+            when {
+                stationLabel != null && artist.isNotEmpty() -> "$artist · $stationLabel"
+                stationLabel != null -> stationLabel
+                artist.isNotEmpty() -> artist
+                else -> ""
+            }
+        } else {
+            stationEn.ifBlank { trackTitle }
+        }
         val (top, bottom) = logo?.let { darkGlowPalettes[it] } ?: when (packId) {
             "music" -> Color(0xFF291F09) to Color(0xFF1A110C)
             else -> Color(0xFF131629) to Color(0xFF0A0D18)

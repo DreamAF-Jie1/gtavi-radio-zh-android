@@ -60,6 +60,9 @@ data class SubtitleSettings(
     val customMinVotes: Int = 9,
     val customMargin: Float = 1.55f,
     val customStepMs: Int = 350,
+    val inputAttenuationDb: Float = 0f,
+    val autoLevelLimiter: Boolean = true,
+    val hudCardRetentionSec: Float = 180f,
     val lanSubtitleAddress: String? = null,
     val lanWebServerEnabled: Boolean = false
 )
@@ -93,6 +96,9 @@ class SettingsRepository(private val context: Context) {
         val CUSTOM_MIN_VOTES = intPreferencesKey("custom_min_votes")
         val CUSTOM_MARGIN = floatPreferencesKey("custom_margin")
         val CUSTOM_STEP_MS = intPreferencesKey("custom_step_ms")
+        val INPUT_ATTENUATION_DB = floatPreferencesKey("input_attenuation_db")
+        val AUTO_LEVEL_LIMITER = booleanPreferencesKey("auto_level_limiter")
+        val HUD_CARD_RETENTION_SEC = floatPreferencesKey("hud_card_retention_sec")
         val LAN_SUBTITLE_ADDRESS = stringPreferencesKey("lan_subtitle_address")
         val LAN_WEB_SERVER_ENABLED = booleanPreferencesKey("lan_web_server_enabled")
     }
@@ -134,6 +140,9 @@ class SettingsRepository(private val context: Context) {
             customMinVotes = p[Keys.CUSTOM_MIN_VOTES] ?: 9,
             customMargin = p[Keys.CUSTOM_MARGIN] ?: 1.55f,
             customStepMs = p[Keys.CUSTOM_STEP_MS] ?: 350,
+            inputAttenuationDb = p[Keys.INPUT_ATTENUATION_DB] ?: 0f,
+            autoLevelLimiter = p[Keys.AUTO_LEVEL_LIMITER] ?: true,
+            hudCardRetentionSec = p[Keys.HUD_CARD_RETENTION_SEC] ?: 180f,
             lanSubtitleAddress = p[Keys.LAN_SUBTITLE_ADDRESS],
             lanWebServerEnabled = p[Keys.LAN_WEB_SERVER_ENABLED] ?: false
         )
@@ -175,6 +184,9 @@ class SettingsRepository(private val context: Context) {
                 customMinVotes = p[Keys.CUSTOM_MIN_VOTES] ?: 9,
                 customMargin = p[Keys.CUSTOM_MARGIN] ?: 1.55f,
                 customStepMs = p[Keys.CUSTOM_STEP_MS] ?: 350,
+                inputAttenuationDb = p[Keys.INPUT_ATTENUATION_DB] ?: 0f,
+                autoLevelLimiter = p[Keys.AUTO_LEVEL_LIMITER] ?: true,
+                hudCardRetentionSec = p[Keys.HUD_CARD_RETENTION_SEC] ?: 180f,
                 lanSubtitleAddress = p[Keys.LAN_SUBTITLE_ADDRESS],
                 lanWebServerEnabled = p[Keys.LAN_WEB_SERVER_ENABLED] ?: false
             )
@@ -206,6 +218,9 @@ class SettingsRepository(private val context: Context) {
             p[Keys.CUSTOM_MIN_VOTES] = next.customMinVotes
             p[Keys.CUSTOM_MARGIN] = next.customMargin
             p[Keys.CUSTOM_STEP_MS] = next.customStepMs
+            p[Keys.INPUT_ATTENUATION_DB] = next.inputAttenuationDb
+            p[Keys.AUTO_LEVEL_LIMITER] = next.autoLevelLimiter
+            p[Keys.HUD_CARD_RETENTION_SEC] = next.hudCardRetentionSec
             val lanAddress = next.lanSubtitleAddress
             if (lanAddress == null) p.remove(Keys.LAN_SUBTITLE_ADDRESS)
             else p[Keys.LAN_SUBTITLE_ADDRESS] = lanAddress

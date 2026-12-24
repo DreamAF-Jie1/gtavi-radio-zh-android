@@ -62,7 +62,7 @@ void MicArrayDsp::configure(int input_rate, int channels, MicPolicy policy, doub
     input_rate_ = std::clamp(input_rate, 8000, 192000);
     channels_ = std::clamp(channels, 1, kMaxChannels);
     policy_.store(static_cast<int>(policy), std::memory_order_relaxed);
-    mic_gain_.store(std::clamp(mic_gain, 0.1, 10.0), std::memory_order_relaxed);
+    mic_gain_.store(std::clamp(mic_gain, 0.005, 10.0), std::memory_order_relaxed);
 
     const size_t desired_cap = recommended_raw_ring_cap(input_rate_, channels_);
     if (raw_ring_.capacity() < desired_cap) {
@@ -91,7 +91,7 @@ void MicArrayDsp::set_policy(MicPolicy policy) noexcept {
 }
 
 void MicArrayDsp::set_mic_gain(double mic_gain) noexcept {
-    mic_gain_.store(std::clamp(mic_gain, 0.1, 10.0), std::memory_order_relaxed);
+    mic_gain_.store(std::clamp(mic_gain, 0.005, 10.0), std::memory_order_relaxed);
 }
 
 void MicArrayDsp::reset() {

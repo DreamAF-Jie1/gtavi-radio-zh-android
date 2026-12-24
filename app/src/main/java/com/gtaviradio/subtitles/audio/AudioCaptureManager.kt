@@ -246,25 +246,34 @@ class AudioCaptureManager(private val context: Context) {
             val extChs = externalMic.channelCounts.filter { it in 1..2 }.sortedDescending().ifEmpty { listOf(1) }
             val extRates = externalMic.sampleRates.filter { it in 16000..48000 }.sortedDescending()
                 .ifEmpty { listOf(48000, 44100) }
+            val extSupportsFloat = externalMic.encodings.contains(AudioFormat.ENCODING_PCM_FLOAT)
+            val extEncs = if (extSupportsFloat) {
+                listOf(AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT)
+            } else {
+                listOf(AudioFormat.ENCODING_PCM_16BIT)
+            }
             for (ch in extChs) {
                 val mask = if (ch == 2) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
                 for (sr in extRates.take(2)) {
                     for (src in srcListRaw.take(2)) {
-                        ladder.add(
-                            CaptureTier(
-                                id = "EXT_${externalMic.id}_${src}_${sr}_${ch}ch",
-                                tierNum = 1,
-                                description = "外接麦(${deviceTypeLabel(externalMic.type)}) ${ch}ch ${sr}Hz",
-                                source = src,
-                                sampleRate = sr,
-                                encoding = AudioFormat.ENCODING_PCM_16BIT,
-                                channels = ch,
-                                channelMask = mask,
-                                isIndexMask = false,
-                                preferredDeviceId = externalMic.id,
-                                experimental = true
+                        for (enc in extEncs) {
+                            val encTag = if (enc == AudioFormat.ENCODING_PCM_FLOAT) "FLT" else "16B"
+                            ladder.add(
+                                CaptureTier(
+                                    id = "EXT_${externalMic.id}_${src}_${sr}_${ch}ch_$encTag",
+                                    tierNum = 1,
+                                    description = "外接麦(${deviceTypeLabel(externalMic.type)}) ${ch}ch ${sr}Hz",
+                                    source = src,
+                                    sampleRate = sr,
+                                    encoding = enc,
+                                    channels = ch,
+                                    channelMask = mask,
+                                    isIndexMask = false,
+                                    preferredDeviceId = externalMic.id,
+                                    experimental = true
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }

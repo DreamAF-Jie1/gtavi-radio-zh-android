@@ -80,6 +80,7 @@ data class SubtitleUiState(
     val audioSourceLabel: String = "麦克风",
     val isExternalWiredInput: Boolean = false,
     val effectiveDualSession: Boolean = false,
+    val autoLimiterDb: Float = 0f,
     val policeHud: PoliceHudSnapshot? = null,
     val hudPackReady: Boolean = false,
     val policeAgency: PoliceAgencyInfo? = null,
@@ -145,6 +146,7 @@ class RecognitionController(
     @Volatile private var sessionBLibMap: IntArray = IntArray(0)
     @Volatile private var activeDualSession: Boolean = false
     @Volatile private var isExternalWiredInput: Boolean = false
+    @Volatile private var autoLimiterDb: Float = 0f
     @Volatile private var activeSampleRate: Int = 0
     @Volatile private var activeChannels: Int = 0
     @Volatile private var currentPoliceAgency: PoliceAgencyInfo? = null
@@ -336,7 +338,41 @@ class RecognitionController(
     }
 
     private fun effectiveMicGain(settings: SubtitleSettings): Double {
-        return if (isExternalWiredInput) minOf(settings.micGain.toDouble(), 1.0) else settings.micGain.toDouble()
+        val baseGain = if (isExternalWiredInput) minOf(settings.micGain.toDouble(), 1.0) else settings.micGain.toDouble()
+        val manualAttenDb = settings.inputAttenuationDb.toDouble().coerceIn(-36.0, 0.0)
+        val autoAttenDb = if (settings.autoLevelLimiter) autoLimiterDb.toDouble().coerceIn(-30.0, 0.0) else 0.0
+        val attenScale = Math.pow(10.0, (manualAttenDb + autoAttenDb) / 20.0)
+        return (baseGain * attenScale).coerceIn(0.005, 10.0)
+    }
+
+    private fun updateAutoLimiter(levelDb: Float) {
+        val s = currentSettings
+        if (!s.autoLevelLimiter) {
+            if (autoLimiterDb != 0f) {
+                autoLimiterDb = 0f
+                sessionLock.write {
+                    configureSessionLocked(sessionHandle, s)
+                    configureSessionLocked(sessionBHandle, s)
+                }
+            }
+            return
+        }
+        val prev = autoLimiterDb
+        val next = when {
+            // 接近或超过 -10 dBFS 时快速往下压 dB，锁在 -16 dBFS 甜点区附近
+            levelDb > -4f -> (prev - 3.5f).coerceAtLeast(-30f)
+            levelDb > -10f -> (prev - 1.5f).coerceAtLeast(-30f)
+            // 电平明显低于 -24 dBFS 且有声音时缓慢释放压限，避免抽搐
+            levelDb in -58f..-24f && prev < 0f -> (prev + 0.5f).coerceAtMost(0f)
+            else -> prev
+        }
+        if (kotlin.math.abs(next - prev) >= 0.4f) {
+            autoLimiterDb = next
+            sessionLock.write {
+                configureSessionLocked(sessionHandle, s)
+                configureSessionLocked(sessionBHandle, s)
+            }
+        }
     }
 
     private fun configureSessionLocked(sess: Long, settings: SubtitleSettings) {
@@ -361,6 +397,8 @@ class RecognitionController(
 
     fun updateSettings(settings: SubtitleSettings) {
         captureManager.setPolicy(settings.micPolicy)
+        hudReducer.expireMs = (settings.hudCardRetentionSec * 1000L).toLong().coerceIn(30_000L, 300_000L)
+        if (!settings.autoLevelLimiter) autoLimiterDb = 0f
         val dualChanged = currentSettings.engineDualSession != settings.engineDualSession
         sessionLock.write {
             currentSettings = settings
@@ -501,6 +539,7 @@ class RecognitionController(
                         if (debugTick % 2 == 0) {
                             publishDebugTelemetry(report)
                         }
+                        updateAutoLimiter(stepOut[5].toFloat())
                     }
 
                     val s = currentSettings
@@ -968,6 +1007,7 @@ class RecognitionController(
                 audioSourceLabel = if (isExternalWiredInput) "有线输入" else audioSourceLabel,
                 isExternalWiredInput = isExternalWiredInput,
                 effectiveDualSession = activeDualSession,
+                autoLimiterDb = if (settings.autoLevelLimiter) autoLimiterDb else 0f,
                 policeHud = currentPoliceHud,
                 hudPackReady = hudStore != null,
                 policeAgency = currentPoliceAgency,
@@ -1007,6 +1047,7 @@ class RecognitionController(
                 audioSourceLabel = if (isExternalWiredInput) "有线输入" else audioSourceLabel,
                 isExternalWiredInput = isExternalWiredInput,
                 effectiveDualSession = activeDualSession,
+                autoLimiterDb = if (settings.autoLevelLimiter) autoLimiterDb else 0f,
                 policeHud = currentPoliceHud,
                 hudPackReady = hudStore != null,
                 policeAgency = currentPoliceAgency,

@@ -9,13 +9,14 @@ data class HudClothingItem(
     val subjectId: String = "unattributed"
 )
 
-/** 单个支援单位记录。 */
+/** 单个支援单位记录（带独立时间戳，到期单独消失）。 */
 data class HudUnitItem(
     val unit: String,
-    val stage: String
+    val stage: String,
+    val updatedAtMs: Long = 0L
 )
 
-/** 警情状态卡快照（供 Jetpack Compose 直接渲染）。 */
+/** 警情状态卡快照（供 Jetpack Compose 直接渲染，支持分项独立消失）。 */
 data class PoliceHudSnapshot(
     val visualState: String = "",
     val visualLabel: String = "",
@@ -31,6 +32,7 @@ data class PoliceHudSnapshot(
     val destination: String = "",
     val units: List<HudUnitItem> = emptyList(),
     val threatLabel: String = "",
+    val bannerAlert: String = "",
     val isAlert: Boolean = false,
     val updatedAtElapsedMs: Long = 0L
 ) {
@@ -38,7 +40,7 @@ data class PoliceHudSnapshot(
         get() = visualLabel.isNotEmpty() || searchLabel.isNotEmpty() || suspectsLabel.isNotEmpty() ||
             names.isNotEmpty() || appearanceParts.isNotEmpty() || clothing.isNotEmpty() ||
             vehicle.isNotEmpty() || location.isNotEmpty() || destination.isNotEmpty() ||
-            units.isNotEmpty() || threatLabel.isNotEmpty()
+            units.isNotEmpty() || threatLabel.isNotEmpty() || bannerAlert.isNotEmpty()
 
     /** 卡片顶部主标题，对齐 Veyra 采集卡原版语义（如「末次：报告目视」「目视追捕」）。 */
     val headline: String
@@ -49,6 +51,7 @@ data class PoliceHudSnapshot(
                 "$visualLabel · $searchLabel"
             visualLabel.isNotEmpty() -> visualLabel
             searchLabel.isNotEmpty() -> searchLabel
+            bannerAlert.isNotEmpty() -> bannerAlert
             threatLabel.isNotEmpty() -> threatLabel
             else -> "警情通报"
         }
@@ -71,10 +74,18 @@ data class PoliceHudSnapshot(
 }
 
 /**
- * 警情状态归约器：把连续多条警用台词的 effects 合并为一个持续更新的嫌疑人画像。
- * 对齐 iOS 端 PoliceHUD.swift 与 Veyra PoliceChannelOverlay.qml。
+ * 警情状态归约器（支持分项独立生命周期消失，对齐 Veyra 采集卡原版）：
+ *  - 底部红底警报横幅（路障已设置 / 重大事件）：独立 30 秒过期，到期仅收起红条；
+ *  - 支援单位（空中单位 / 战术单位等）：每条独立 45 秒过期，逐条消失；
+ *  - 武器威胁框（可能携带武器）：独立保存，不被路障/重大事件覆盖；
+ *  - 整张警情画像卡：默认保留 180 秒（可调 60~300 秒）；收到撤回指令 standdown 后缩短为 18 秒自然退场。
  */
-class PoliceHudReducer(private val expireMs: Long = 90_000L) {
+class PoliceHudReducer(
+    @Volatile var expireMs: Long = 180_000L,
+    private val bannerExpireMs: Long = 30_000L,
+    private val unitExpireMs: Long = 45_000L,
+    private val standdownExpireMs: Long = 18_000L
+) {
     private var visualState: String = ""
     private var visualLabel: String = ""
     private var searchState: String = ""
@@ -88,7 +99,9 @@ class PoliceHudReducer(private val expireMs: Long = 90_000L) {
     private var destination: String = ""
     private val units = ArrayList<HudUnitItem>()
     private var threatLabel: String = ""
-    private var isAlert: Boolean = false
+    private var bannerAlert: String = ""
+    private var bannerUpdatedAtMs: Long = 0L
+    private var standdownAtMs: Long = 0L
     private var updatedAtMs: Long = 0L
 
     fun apply(items: List<PoliceEffectItem>, nowElapsedMs: Long): PoliceHudSnapshot? {
@@ -103,6 +116,7 @@ class PoliceHudReducer(private val expireMs: Long = 90_000L) {
                     if (label.isNotEmpty()) {
                         visualState = state
                         visualLabel = label
+                        if (state != "lost") standdownAtMs = 0L
                         touched = true
                     }
                 }
@@ -127,10 +141,10 @@ class PoliceHudReducer(private val expireMs: Long = 90_000L) {
                     }
                 }
                 "location" -> {
-                    if (mergeLocation(v)) touched = true
+                    if (mergeLocation(v, nowElapsedMs)) touched = true
                 }
                 "deployment" -> {
-                    if (mergeDeployment(v)) touched = true
+                    if (mergeDeployment(v, nowElapsedMs)) touched = true
                 }
                 "search" -> {
                     val state = str(v, "state")
@@ -138,14 +152,19 @@ class PoliceHudReducer(private val expireMs: Long = 90_000L) {
                     if (label.isNotEmpty()) {
                         searchState = state
                         searchLabel = label
+                        if (state == "standdown") {
+                            standdownAtMs = nowElapsedMs
+                        } else {
+                            standdownAtMs = 0L
+                        }
                         touched = true
                     }
                 }
                 "majorEvent" -> {
                     val label = chinese(str(v, "label"))
                     if (label.isNotEmpty()) {
-                        threatLabel = label
-                        isAlert = true
+                        bannerAlert = label
+                        bannerUpdatedAtMs = nowElapsedMs
                         touched = true
                     }
                 }
@@ -153,7 +172,6 @@ class PoliceHudReducer(private val expireMs: Long = 90_000L) {
                     val label = chinese(str(v, "label")).ifEmpty { chinese(str(v, "weaponClass")) }
                     if (label.isNotEmpty()) {
                         threatLabel = if (label.contains("武器") || label.contains("持")) label else "可能携带$label"
-                        isAlert = true
                         touched = true
                     }
                 }
@@ -167,10 +185,23 @@ class PoliceHudReducer(private val expireMs: Long = 90_000L) {
 
     fun currentSnapshot(nowElapsedMs: Long): PoliceHudSnapshot? {
         if (updatedAtMs <= 0L) return null
+        // 收到撤回指令后快速收起，否则按整卡保留时长
+        if (standdownAtMs > 0L && nowElapsedMs - standdownAtMs > standdownExpireMs) {
+            clear()
+            return null
+        }
         if (nowElapsedMs - updatedAtMs > expireMs) {
             clear()
             return null
         }
+
+        // 分项独立过期清理：红底横幅（30s）与支援单位（45s）各自到期单独消失
+        if (bannerAlert.isNotEmpty() && bannerUpdatedAtMs > 0L && nowElapsedMs - bannerUpdatedAtMs > bannerExpireMs) {
+            bannerAlert = ""
+            bannerUpdatedAtMs = 0L
+        }
+        units.removeAll { it.updatedAtMs > 0L && nowElapsedMs - it.updatedAtMs > unitExpireMs }
+
         val unattributed = clothingList.filter { it.subjectId == "unattributed" }.map { it.text }
         val snap = PoliceHudSnapshot(
             visualState = visualState,
@@ -187,7 +218,8 @@ class PoliceHudReducer(private val expireMs: Long = 90_000L) {
             destination = destination,
             units = units.toList(),
             threatLabel = threatLabel,
-            isAlert = isAlert,
+            bannerAlert = bannerAlert,
+            isAlert = threatLabel.isNotEmpty() || bannerAlert.isNotEmpty(),
             updatedAtElapsedMs = updatedAtMs
         )
         return if (snap.hasContent) snap else null
@@ -207,7 +239,9 @@ class PoliceHudReducer(private val expireMs: Long = 90_000L) {
         destination = ""
         units.clear()
         threatLabel = ""
-        isAlert = false
+        bannerAlert = ""
+        bannerUpdatedAtMs = 0L
+        standdownAtMs = 0L
         updatedAtMs = 0L
     }
 
@@ -269,13 +303,17 @@ class PoliceHudReducer(private val expireMs: Long = 90_000L) {
         return changed
     }
 
-    private fun mergeLocation(v: JSONObject): Boolean {
+    private fun mergeLocation(v: JSONObject, nowMs: Long): Boolean {
         val place = chinese(str(v, "place"))
         if (place.isEmpty()) return false
         val direction = chinese(str(v, "direction"))
         val text = if (direction.isNotEmpty()) "$place · $direction" else place
         val role = str(v, "role").ifEmpty { "reported" }
-        if (role == "police_destination" || role == "roadblock_site") {
+        if (role == "roadblock_site") {
+            destination = text
+            bannerAlert = "路障已设置 · $place"
+            bannerUpdatedAtMs = nowMs
+        } else if (role == "police_destination") {
             destination = text
         } else {
             location = text
@@ -283,16 +321,23 @@ class PoliceHudReducer(private val expireMs: Long = 90_000L) {
         return true
     }
 
-    private fun mergeDeployment(v: JSONObject): Boolean {
+    private fun mergeDeployment(v: JSONObject, nowMs: Long): Boolean {
         val unit = str(v, "unit")
         if (unit.isEmpty()) return false
         val stage = stageLabelOf(str(v, "stage"))
+        // 路障部署/就位时同时触发采集卡同款底部独立红底横幅（30s 自动消失）
+        if (unit.contains("路障") || unit.contains("roadblock", ignoreCase = true) ||
+            unit.contains("钉刺") || unit.contains("spike", ignoreCase = true)
+        ) {
+            bannerAlert = if (stage.isNotEmpty()) "$unit$stage" else "${unit}已设置"
+            bannerUpdatedAtMs = nowMs
+        }
         val existingIdx = units.indexOfFirst { it.unit == unit }
         if (existingIdx >= 0) {
             val prev = units.removeAt(existingIdx)
-            units.add(0, HudUnitItem(unit, stage.ifEmpty { prev.stage }))
+            units.add(0, HudUnitItem(unit, stage.ifEmpty { prev.stage }, nowMs))
         } else {
-            units.add(0, HudUnitItem(unit, stage))
+            units.add(0, HudUnitItem(unit, stage, nowMs))
         }
         while (units.size > 3) {
             units.removeAt(units.lastIndex)
