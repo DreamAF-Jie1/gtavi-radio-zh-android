@@ -35,11 +35,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.RemoveRedEye
-import androidx.compose.material.icons.outlined.TextDecrease
-import androidx.compose.material.icons.outlined.TextIncrease
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -658,7 +658,7 @@ private fun BottomQuickDock(
 
         // 字号 A- / A+
         DockIconChip(
-            icon = Icons.Outlined.TextDecrease,
+            icon = Icons.Outlined.Remove,
             desc = "缩小字号",
             onClick = { onQuickUpdate { it.copy(fontSizeSp = (it.fontSizeSp - 2f).coerceAtLeast(16f)) } }
         )
@@ -669,7 +669,7 @@ private fun BottomQuickDock(
             fontWeight = FontWeight.Medium
         )
         DockIconChip(
-            icon = Icons.Outlined.TextIncrease,
+            icon = Icons.Outlined.Add,
             desc = "放大字号",
             onClick = { onQuickUpdate { it.copy(fontSizeSp = (it.fontSizeSp + 2f).coerceAtMost(52f)) } }
         )
@@ -691,7 +691,7 @@ private fun BottomQuickDock(
 
         // 警情状态卡 HUD 一键开关
         DockTextChip(
-            icon = Icons.Outlined.RemoveRedEye,
+            icon = Icons.Outlined.Visibility,
             label = "警情卡",
             active = settings.showPoliceHudCard,
             onClick = { onQuickUpdate { it.copy(showPoliceHudCard = !it.showPoliceHudCard) } }

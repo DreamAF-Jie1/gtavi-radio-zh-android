@@ -25,11 +25,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -84,11 +85,11 @@ sealed interface PoliceImportState {
 private enum class SettingsTab(val title: String, val icon: ImageVector) {
     DISPLAY("显示与 HUD", Icons.Outlined.Subtitles),
     AUDIO("识别与音频", Icons.Outlined.GraphicEq),
-    PACKS("资源库与热更", Icons.Outlined.FolderZip),
+    PACKS("资源库与热更", Icons.Outlined.Folder),
     DIAG("诊断与工具", Icons.Outlined.BugReport)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsSheet(
     settings: SubtitleSettings,
@@ -297,7 +298,7 @@ fun SettingsSheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsTabBody(
     tab: SettingsTab,

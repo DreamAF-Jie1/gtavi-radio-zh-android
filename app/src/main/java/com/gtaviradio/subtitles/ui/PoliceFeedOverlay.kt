@@ -121,7 +121,7 @@ fun PoliceFeedOverlay(
                     // 最新一句：左侧亮警蓝竖条 + 柔和警蓝半透明高亮卡 + 亮白大字
                     Row(
                         modifier = Modifier
-                            .animateItemPlacement(tween(300))
+                            .animateItemPlacement()
                             .fillMaxWidth()
                             .alpha(animAlpha)
                             .height(IntrinsicSize.Min)
@@ -194,7 +194,7 @@ fun PoliceFeedOverlay(
                     // 历史旧句：柔和雾灰蓝 + 无边框轻排，拉开清晰层次
                     Column(
                         modifier = Modifier
-                            .animateItemPlacement(tween(300))
+                            .animateItemPlacement()
                             .fillMaxWidth()
                             .alpha(animAlpha)
                             .padding(horizontal = if (compactMode) 16.dp else 22.dp, vertical = 2.dp),
