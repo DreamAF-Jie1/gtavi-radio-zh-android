@@ -77,6 +77,15 @@ class MainActivity : ComponentActivity() {
             var packUpdateStatus by remember { mutableStateOf("") }
             var packUpdateBusy by remember { mutableStateOf(false) }
 
+            var hasMicPermission by remember {
+                mutableStateOf(
+                    ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                )
+            }
+
             val hotUpdatePickerLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
             ) { uri ->
@@ -137,15 +146,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-            }
-
-            var hasMicPermission by remember {
-                mutableStateOf(
-                    ContextCompat.checkSelfPermission(
-                        this,
-                        Manifest.permission.RECORD_AUDIO
-                    ) == PackageManager.PERMISSION_GRANTED
-                )
             }
 
             val permissionLauncher = rememberLauncherForActivityResult(
