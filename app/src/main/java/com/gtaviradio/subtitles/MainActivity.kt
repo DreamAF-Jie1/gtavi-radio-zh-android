@@ -24,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.gtaviradio.subtitles.audio.DebugDiagnostics
 import com.gtaviradio.subtitles.audio.RecognitionController
+import com.gtaviradio.subtitles.data.PackUpdater
 import com.gtaviradio.subtitles.data.PolicePackImporter
 import com.gtaviradio.subtitles.data.ResourcePackInfo
 import com.gtaviradio.subtitles.data.ResourcePackManager
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
         controller = RecognitionController(applicationContext)
         val packManager = ResourcePackManager(applicationContext)
         val policeImporter = PolicePackImporter(applicationContext)
+        val packUpdater = PackUpdater(applicationContext)
         val settingsRepo = SettingsRepository(applicationContext)
         val lanSender = LanSubtitleSender()
         val lanWebServer = LanWebSubtitleServer()
@@ -72,6 +74,49 @@ class MainActivity : ComponentActivity() {
             var showDebugPanel by remember { mutableStateOf(false) }
             var showLanOutput by remember { mutableStateOf(false) }
             var policeImportState by remember { mutableStateOf<PoliceImportState>(PoliceImportState.Idle) }
+            var packUpdateStatus by remember { mutableStateOf("") }
+            var packUpdateBusy by remember { mutableStateOf(false) }
+
+            val hotUpdatePickerLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    scope.launch {
+                        packUpdateBusy = true
+                        packUpdateStatus = "准备读取更新文件…"
+                        val res = packUpdater.importUpdate(uri) { msg ->
+                            packUpdateStatus = msg
+                        }
+                        if (res.isSuccess) {
+                            packUpdateStatus = res.getOrDefault("更新完成")
+                            val latestPacks = withContext(Dispatchers.IO) {
+                                controller.reloadHudStore()
+                                packManager.listInstalledPacks()
+                            }
+                            packs = latestPacks
+                            val activeSettings = loadedSettings ?: settings
+                            val enabled = latestPacks.filter { p ->
+                                when (p.id) {
+                                    "radio" -> activeSettings.enableRadio
+                                    "music" -> activeSettings.enableMusic
+                                    "npc" -> activeSettings.enableNpc
+                                    "police" -> activeSettings.enablePolice
+                                    else -> false
+                                }
+                            }
+                            withContext(Dispatchers.IO) {
+                                controller.loadPacks(enabled, force = true)
+                            }
+                            if (hasMicPermission && enabled.isNotEmpty()) {
+                                controller.start()
+                            }
+                        } else {
+                            packUpdateStatus = "热更新失败：${res.exceptionOrNull()?.message ?: "未知错误"}"
+                        }
+                        packUpdateBusy = false
+                    }
+                }
+            }
 
             val zipPickerLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
@@ -187,15 +232,20 @@ class MainActivity : ComponentActivity() {
                 onRequestMicPermission = {
                     permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 },
-                onOpenSettings = { showSettings = true }
+                onOpenSettings = { showSettings = true },
+                onQuickUpdate = { transform ->
+                    scope.launch { settingsRepo.update(transform) }
+                }
             )
 
             if (showSettings) {
                 SettingsSheet(
                     settings = settings,
+                    uiState = uiState,
                     packs = packs,
                     policeImportState = policeImportState,
-                    hardwareBadge = uiState.hardwareSummaryBadge,
+                    packUpdateStatus = packUpdateStatus,
+                    packUpdateBusy = packUpdateBusy,
                     onImportPoliceZip = {
                         zipPickerLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
                     },
@@ -205,6 +255,9 @@ class MainActivity : ComponentActivity() {
                             policeImporter.remove()
                             packs = withContext(Dispatchers.IO) { packManager.listInstalledPacks() }
                         }
+                    },
+                    onImportHotUpdate = {
+                        hotUpdatePickerLauncher.launch(arrayOf("*/*"))
                     },
                     onOpenDebugPanel = {
                         showSettings = false
@@ -217,12 +270,7 @@ class MainActivity : ComponentActivity() {
                     onUpdate = { transform ->
                         scope.launch { settingsRepo.update(transform) }
                     },
-                    onDismiss = { showSettings = false },
-                    streamingState = streamingState,
-                    onStartStreaming = { host, accountId, pin ->
-                        controller.startStreaming(host, accountId, pin)
-                    },
-                    onStopStreaming = { controller.stopStreaming() }
+                    onDismiss = { showSettings = false }
                 )
             }
 

@@ -141,29 +141,29 @@ fun PoliceHudCard(
                     .background(dividerColor)
             )
 
-            // 位置行：最后位置 + 定位图标 + 地点
+            // 位置行：定位图标 + 最后位置 + 地点（与上下眼睛/衣物图标左对齐成一线）
             if (snap.location.isNotEmpty()) {
                 Spacer(Modifier.height(9.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Icon(
+                        imageVector = Icons.Outlined.LocationOn,
+                        contentDescription = null,
+                        tint = mutedInk,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = "最后位置",
                         color = mutedInk,
                         fontSize = 13.sp
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Icon(
-                        imageVector = Icons.Outlined.LocationOn,
-                        contentDescription = null,
-                        tint = mutedInk,
-                        modifier = Modifier.size(15.dp)
-                    )
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = snap.location,
-                        color = Color.White.copy(alpha = 0.92f),
+                        color = Color.White.copy(alpha = 0.94f),
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,

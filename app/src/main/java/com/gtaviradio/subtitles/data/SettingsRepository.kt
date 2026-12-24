@@ -42,17 +42,24 @@ data class SubtitleSettings(
     val horizontalMarginDp: Float = 48f,
     val syncOffsetMs: Int = 0,
     val silenceDb: Float = -70f,
-    val micGain: Float = 2.5f,
+    val micGain: Float = 1.0f,
     val showStatusPill: Boolean = true,
     val enableRadio: Boolean = true,
     val enableMusic: Boolean = true,
     val enableNpc: Boolean = true,
     val enablePolice: Boolean = false,
-    val sensitivityLevel: SensitivityLevel = SensitivityLevel.EXTREME,
+    val sensitivityLevel: SensitivityLevel = SensitivityLevel.BALANCED,
     val micPolicy: MicPolicyOption = MicPolicyOption.AUTO_ADAPTIVE,
     val policeMinHoldSec: Float = 10.0f,
     val enableTypeColors: Boolean = true,
     val showPoliceHudCard: Boolean = true,
+    val hudPositionLeft: Boolean = true,
+    val pureBlackMode: Boolean = false,
+    val engineDualSession: Boolean = false,
+    val useCustomTuning: Boolean = false,
+    val customMinVotes: Int = 9,
+    val customMargin: Float = 1.55f,
+    val customStepMs: Int = 350,
     val lanSubtitleAddress: String? = null,
     val lanWebServerEnabled: Boolean = false
 )
@@ -79,6 +86,13 @@ class SettingsRepository(private val context: Context) {
         val POLICE_MIN_HOLD_SEC = floatPreferencesKey("police_min_hold_sec")
         val ENABLE_TYPE_COLORS = booleanPreferencesKey("enable_type_colors")
         val SHOW_POLICE_HUD_CARD = booleanPreferencesKey("show_police_hud_card")
+        val HUD_POSITION_LEFT = booleanPreferencesKey("hud_position_left")
+        val PURE_BLACK_MODE = booleanPreferencesKey("pure_black_mode")
+        val ENGINE_DUAL_SESSION = booleanPreferencesKey("engine_dual_session")
+        val USE_CUSTOM_TUNING = booleanPreferencesKey("use_custom_tuning")
+        val CUSTOM_MIN_VOTES = intPreferencesKey("custom_min_votes")
+        val CUSTOM_MARGIN = floatPreferencesKey("custom_margin")
+        val CUSTOM_STEP_MS = intPreferencesKey("custom_step_ms")
         val LAN_SUBTITLE_ADDRESS = stringPreferencesKey("lan_subtitle_address")
         val LAN_WEB_SERVER_ENABLED = booleanPreferencesKey("lan_web_server_enabled")
     }
@@ -87,8 +101,8 @@ class SettingsRepository(private val context: Context) {
         val modeName = p[Keys.LANGUAGE_MODE] ?: LanguageMode.BILINGUAL.name
         val mode = runCatching { LanguageMode.valueOf(modeName) }.getOrDefault(LanguageMode.BILINGUAL)
         val sens = runCatching {
-            SensitivityLevel.valueOf(p[Keys.SENSITIVITY_LEVEL] ?: SensitivityLevel.EXTREME.name)
-        }.getOrDefault(SensitivityLevel.EXTREME)
+            SensitivityLevel.valueOf(p[Keys.SENSITIVITY_LEVEL] ?: SensitivityLevel.BALANCED.name)
+        }.getOrDefault(SensitivityLevel.BALANCED)
         val micPol = runCatching {
             MicPolicyOption.valueOf(p[Keys.MIC_POLICY] ?: MicPolicyOption.AUTO_ADAPTIVE.name)
         }.getOrDefault(MicPolicyOption.AUTO_ADAPTIVE)
@@ -102,7 +116,7 @@ class SettingsRepository(private val context: Context) {
             horizontalMarginDp = p[Keys.HORIZONTAL_MARGIN] ?: 48f,
             syncOffsetMs = p[Keys.SYNC_OFFSET_MS] ?: 0,
             silenceDb = p[Keys.SILENCE_DB] ?: -70f,
-            micGain = p[Keys.MIC_GAIN] ?: 2.5f,
+            micGain = p[Keys.MIC_GAIN] ?: 1.0f,
             showStatusPill = p[Keys.SHOW_STATUS_PILL] ?: true,
             enableRadio = p[Keys.ENABLE_RADIO] ?: true,
             enableMusic = p[Keys.ENABLE_MUSIC] ?: true,
@@ -113,6 +127,13 @@ class SettingsRepository(private val context: Context) {
             policeMinHoldSec = p[Keys.POLICE_MIN_HOLD_SEC] ?: 10.0f,
             enableTypeColors = p[Keys.ENABLE_TYPE_COLORS] ?: true,
             showPoliceHudCard = p[Keys.SHOW_POLICE_HUD_CARD] ?: true,
+            hudPositionLeft = p[Keys.HUD_POSITION_LEFT] ?: true,
+            pureBlackMode = p[Keys.PURE_BLACK_MODE] ?: false,
+            engineDualSession = p[Keys.ENGINE_DUAL_SESSION] ?: false,
+            useCustomTuning = p[Keys.USE_CUSTOM_TUNING] ?: false,
+            customMinVotes = p[Keys.CUSTOM_MIN_VOTES] ?: 9,
+            customMargin = p[Keys.CUSTOM_MARGIN] ?: 1.55f,
+            customStepMs = p[Keys.CUSTOM_STEP_MS] ?: 350,
             lanSubtitleAddress = p[Keys.LAN_SUBTITLE_ADDRESS],
             lanWebServerEnabled = p[Keys.LAN_WEB_SERVER_ENABLED] ?: false
         )
@@ -132,21 +153,28 @@ class SettingsRepository(private val context: Context) {
                 horizontalMarginDp = p[Keys.HORIZONTAL_MARGIN] ?: 48f,
                 syncOffsetMs = p[Keys.SYNC_OFFSET_MS] ?: 0,
                 silenceDb = p[Keys.SILENCE_DB] ?: -70f,
-                micGain = p[Keys.MIC_GAIN] ?: 2.5f,
+                micGain = p[Keys.MIC_GAIN] ?: 1.0f,
                 showStatusPill = p[Keys.SHOW_STATUS_PILL] ?: true,
                 enableRadio = p[Keys.ENABLE_RADIO] ?: true,
                 enableMusic = p[Keys.ENABLE_MUSIC] ?: true,
                 enableNpc = p[Keys.ENABLE_NPC] ?: true,
                 enablePolice = p[Keys.ENABLE_POLICE] ?: false,
                 sensitivityLevel = runCatching {
-                    SensitivityLevel.valueOf(p[Keys.SENSITIVITY_LEVEL] ?: SensitivityLevel.EXTREME.name)
-                }.getOrDefault(SensitivityLevel.EXTREME),
+                    SensitivityLevel.valueOf(p[Keys.SENSITIVITY_LEVEL] ?: SensitivityLevel.BALANCED.name)
+                }.getOrDefault(SensitivityLevel.BALANCED),
                 micPolicy = runCatching {
                     MicPolicyOption.valueOf(p[Keys.MIC_POLICY] ?: MicPolicyOption.AUTO_ADAPTIVE.name)
                 }.getOrDefault(MicPolicyOption.AUTO_ADAPTIVE),
                 policeMinHoldSec = p[Keys.POLICE_MIN_HOLD_SEC] ?: 10.0f,
                 enableTypeColors = p[Keys.ENABLE_TYPE_COLORS] ?: true,
                 showPoliceHudCard = p[Keys.SHOW_POLICE_HUD_CARD] ?: true,
+                hudPositionLeft = p[Keys.HUD_POSITION_LEFT] ?: true,
+                pureBlackMode = p[Keys.PURE_BLACK_MODE] ?: false,
+                engineDualSession = p[Keys.ENGINE_DUAL_SESSION] ?: false,
+                useCustomTuning = p[Keys.USE_CUSTOM_TUNING] ?: false,
+                customMinVotes = p[Keys.CUSTOM_MIN_VOTES] ?: 9,
+                customMargin = p[Keys.CUSTOM_MARGIN] ?: 1.55f,
+                customStepMs = p[Keys.CUSTOM_STEP_MS] ?: 350,
                 lanSubtitleAddress = p[Keys.LAN_SUBTITLE_ADDRESS],
                 lanWebServerEnabled = p[Keys.LAN_WEB_SERVER_ENABLED] ?: false
             )
@@ -171,6 +199,13 @@ class SettingsRepository(private val context: Context) {
             p[Keys.POLICE_MIN_HOLD_SEC] = next.policeMinHoldSec
             p[Keys.ENABLE_TYPE_COLORS] = next.enableTypeColors
             p[Keys.SHOW_POLICE_HUD_CARD] = next.showPoliceHudCard
+            p[Keys.HUD_POSITION_LEFT] = next.hudPositionLeft
+            p[Keys.PURE_BLACK_MODE] = next.pureBlackMode
+            p[Keys.ENGINE_DUAL_SESSION] = next.engineDualSession
+            p[Keys.USE_CUSTOM_TUNING] = next.useCustomTuning
+            p[Keys.CUSTOM_MIN_VOTES] = next.customMinVotes
+            p[Keys.CUSTOM_MARGIN] = next.customMargin
+            p[Keys.CUSTOM_STEP_MS] = next.customStepMs
             val lanAddress = next.lanSubtitleAddress
             if (lanAddress == null) p.remove(Keys.LAN_SUBTITLE_ADDRESS)
             else p[Keys.LAN_SUBTITLE_ADDRESS] = lanAddress

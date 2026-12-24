@@ -337,7 +337,7 @@ Java_com_gtaviradio_subtitles_engine_NativeEngine_nativeStep(
         auto* sess = reinterpret_cast<gamesub::RecognitionSession*>(session_handle);
         const auto snap = sess->step(now_sec);
         const jsize cap = env->GetArrayLength(jout);
-        double out[24] = {
+        double out[28] = {
             static_cast<double>(snap.state),               // 0
             static_cast<double>(snap.track_n),             // 1
             snap.pos_sec,                                  // 2
@@ -361,9 +361,13 @@ Java_com_gtaviradio_subtitles_engine_NativeEngine_nativeStep(
             static_cast<double>(snap.throttle_level),      // 20
             static_cast<double>(snap.worker_threads),      // 21
             snap.ctx_active ? 1.0 : 0.0,                   // 22
-            static_cast<double>(snap.ctx_slot)             // 23
+            static_cast<double>(snap.ctx_slot),            // 23
+            static_cast<double>(snap.bg_state),            // 24
+            static_cast<double>(snap.bg_lib_index),        // 25
+            static_cast<double>(snap.bg_track_n),          // 26
+            snap.bg_pos_sec                                // 27
         };
-        const jsize n = std::min<jsize>(cap, 24);
+        const jsize n = std::min<jsize>(cap, 28);
         env->SetDoubleArrayRegion(jout, 0, n, out);
     } catch (const std::exception& e) {
         LOGE("nativeStep exception: %s", e.what());

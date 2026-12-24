@@ -40,6 +40,17 @@ jobs:
             "ndk;28.2.13676358" \
             "cmake;3.31.6" >/dev/null
 
+      - name: Prepare fixed signing keystore (for seamless in-place updates)
+        run: |
+          set -euo pipefail
+          SRC_ALIAS="$(keytool -list -keystore app/debug-fixed.p12 -storetype PKCS12 -storepass android | grep -i 'PrivateKeyEntry' | head -n 1 | cut -d',' -f1)"
+          echo "Detected fixed cert alias: [$SRC_ALIAS]"
+          rm -f app/ci-fixed.keystore
+          keytool -importkeystore \
+            -srckeystore app/debug-fixed.p12 -srcstoretype PKCS12 -srcstorepass android -srcalias "$SRC_ALIAS" \
+            -destkeystore app/ci-fixed.keystore -deststoretype PKCS12 -deststorepass android -destalias androiddebugkey -destkeypass android
+          keytool -list -v -keystore app/ci-fixed.keystore -storepass android -alias androiddebugkey | grep -E "Owner:|SHA256:"
+
       - name: Fetch packs (radio/music/npc) & HUD pack (police-hud-pack.sqlite)
         env:
           IPA_URL: ${{ github.event.inputs.assets_ipa_url || 'https://github.com/lucaszhongsj/gtavi-radio-zh-ios/releases/download/v0.17.26/GTA6RadioSubs-0.17.26-unsigned.ipa' }}
@@ -64,16 +75,16 @@ jobs:
         run: |
           gradle assemblePhoneRelease --no-daemon
 
-      - name: Verify APK contents & signature
+      - name: Verify APK contents & fixed signature
         run: |
           APK="app/build/outputs/apk/phone/release/app-phone-release.apk"
           ls -lh "$APK"
-          unzip -l "$APK" | grep -E "assets/(packs|hud)/" | head -n 30
-          "${ANDROID_HOME}/build-tools/34.0.0/apksigner" verify --verbose "$APK"
+          unzip -l "$APK" | grep -E "assets/(packs|hud|logos)/" | head -n 35
+          "${ANDROID_HOME}/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$APK"
 
       - name: Upload Full APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GTA6RadioSubs-android-v1.3.1-police-hud-full
+          name: GTA6RadioSubs-android-v1.4.0-hud-tablet-full
           path: app/build/outputs/apk/phone/release/app-phone-release.apk
           retention-days: 14

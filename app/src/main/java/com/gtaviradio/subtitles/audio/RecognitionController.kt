@@ -5,9 +5,11 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import com.gtaviradio.subtitles.data.HudStore
+import com.gtaviradio.subtitles.data.PoliceAgencyInfo
 import com.gtaviradio.subtitles.data.PoliceHudReducer
 import com.gtaviradio.subtitles.data.PoliceHudSnapshot
 import com.gtaviradio.subtitles.data.ResourcePackInfo
+import com.gtaviradio.subtitles.data.StationMediaCatalog
 import com.gtaviradio.subtitles.data.SubtitleCue
 import com.gtaviradio.subtitles.data.SubtitleRepository
 import com.gtaviradio.subtitles.data.SubtitleSettings
@@ -56,6 +58,8 @@ data class SubtitleUiState(
     val engineState: EngineState = EngineState.LOADING,
     val statusMessage: String = "正在初始化...",
     val stationName: String = "",
+    val stationEn: String = "",
+    val stationZh: String = "",
     val trackTitle: String = "",
     val libIndex: Int = 0,
     val trackN: Int = 0,
@@ -74,8 +78,11 @@ data class SubtitleUiState(
     val activeDomainTag: String = "",
     val hardwareSummaryBadge: String = "",
     val audioSourceLabel: String = "麦克风",
+    val isExternalWiredInput: Boolean = false,
+    val effectiveDualSession: Boolean = false,
     val policeHud: PoliceHudSnapshot? = null,
     val hudPackReady: Boolean = false,
+    val policeAgency: PoliceAgencyInfo? = null,
     val policeFeed: List<PoliceFeedLine> = emptyList()
 )
 
@@ -133,8 +140,14 @@ class RecognitionController(
     @Volatile private var indexHandles: LongArray = LongArray(0)
     @Volatile private var libRoles: IntArray = IntArray(0)
     private var sessionHandle: Long = 0L
+    private var sessionBHandle: Long = 0L
+    @Volatile private var sessionALibMap: IntArray = IntArray(0)
+    @Volatile private var sessionBLibMap: IntArray = IntArray(0)
+    @Volatile private var activeDualSession: Boolean = false
+    @Volatile private var isExternalWiredInput: Boolean = false
     @Volatile private var activeSampleRate: Int = 0
     @Volatile private var activeChannels: Int = 0
+    @Volatile private var currentPoliceAgency: PoliceAgencyInfo? = null
     @Volatile private var subtitleRepos: List<SubtitleRepository> = emptyList()
     @Volatile private var loadedPacks: List<ResourcePackInfo> = emptyList()
     @Volatile private var loadedSignature: String = ""
@@ -188,6 +201,15 @@ class RecognitionController(
     private var lastWorkerThreads = 1
     private var lastCtxActive = false
     private var lastCtxSlot = 0
+    private var lastBgState = 0
+    private var lastBgLibIndex = -1
+    private var lastBgTrackN = 0
+    private var lastBgPosSec = 0.0
+    private var lastSecState = 0
+    private var lastSecLibIndex = -1
+    private var lastSecTrackN = 0
+    private var lastSecPosSec = 0.0
+    private var lastSecStampSec = 0.0
     private var monotonicLib = -1
     private var monotonicTrack = -1
     private var monotonicPos = 0.0
@@ -196,10 +218,10 @@ class RecognitionController(
     private var heldPoliceKey: String = ""
     private val policeFeedBuffer = ArrayList<PoliceFeedLine>(4)
 
-    fun loadPacks(packs: List<ResourcePackInfo>) {
+    fun loadPacks(packs: List<ResourcePackInfo>, force: Boolean = false) {
         val sig = packs.joinToString(",") { "${it.id}:${it.edition}:${it.conversationsFile != null}" }
         synchronized(this) {
-            if (sig.isNotEmpty() && sig == loadedSignature) {
+            if (!force && sig.isNotEmpty() && sig == loadedSignature) {
                 return
             }
             stop()
@@ -303,28 +325,52 @@ class RecognitionController(
         }
     }
 
+    fun reloadHudStore() {
+        synchronized(this) {
+            hudStore?.close()
+            hudStore = HudStore.openIfAvailable(appContext)
+            hudReducer.clear()
+            lastHudSrcText = ""
+            currentPoliceHud = null
+        }
+    }
+
+    private fun effectiveMicGain(settings: SubtitleSettings): Double {
+        return if (isExternalWiredInput) minOf(settings.micGain.toDouble(), 1.0) else settings.micGain.toDouble()
+    }
+
+    private fun configureSessionLocked(sess: Long, settings: SubtitleSettings) {
+        if (sess == 0L) return
+        val minVotes = if (settings.useCustomTuning) settings.customMinVotes.coerceIn(3, 15) else 9
+        val margin = if (settings.useCustomTuning) settings.customMargin.toDouble().coerceIn(1.10, 2.20) else 1.55
+        engine.nativeConfigure(
+            sess,
+            settings.silenceDb.toDouble(),
+            minVotes,
+            margin,
+            effectiveMicGain(settings),
+            broadcastCoastSeconds
+        )
+        engine.nativeConfigureAdvanced(
+            sess,
+            settings.sensitivityLevel.code,
+            settings.micPolicy.code
+        )
+        engine.nativeSetPoliceEnabled(sess, settings.enablePolice)
+    }
+
     fun updateSettings(settings: SubtitleSettings) {
         captureManager.setPolicy(settings.micPolicy)
+        val dualChanged = currentSettings.engineDualSession != settings.engineDualSession
         sessionLock.write {
             currentSettings = settings
             // 串流参数生效期间只缓存设置，不覆盖当前会话的音频-only 识别参数。
             if (streamConfigActive) return@write
-            val sess = sessionHandle
-            if (sess != 0L) {
-                engine.nativeConfigure(
-                    sess,
-                    settings.silenceDb.toDouble(),
-                    9,
-                    1.55,
-                    settings.micGain.toDouble(),
-                    broadcastCoastSeconds
-                )
-                engine.nativeConfigureAdvanced(
-                    sess,
-                    settings.sensitivityLevel.code,
-                    settings.micPolicy.code
-                )
-                engine.nativeSetPoliceEnabled(sess, settings.enablePolice)
+            if (dualChanged && running.get() && activeSampleRate > 0 && activeChannels > 0) {
+                rebuildSessionsLocked(activeSampleRate, activeChannels)
+            } else {
+                configureSessionLocked(sessionHandle, settings)
+                configureSessionLocked(sessionBHandle, settings)
             }
         }
     }
@@ -359,7 +405,8 @@ class RecognitionController(
 
         workerThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-            val stepOut = DoubleArray(24)
+            val stepOut = DoubleArray(28)
+            val stepOutB = DoubleArray(28)
             var nextStepMs = SystemClock.elapsedRealtime()
             var debugTick = 0
 
@@ -367,10 +414,16 @@ class RecognitionController(
                 val nowMs = SystemClock.elapsedRealtime()
                 if (nowMs >= nextStepMs) {
                     val nowSec = nowMs / 1000.0
+                    var hasBResult = false
                     val report = sessionLock.read {
                         val sess = sessionHandle
+                        val sessB = sessionBHandle
                         if (!running.get() || sess == 0L) return@read null
                         engine.nativeStep(sess, nowSec, stepOut)
+                        if (sessB != 0L) {
+                            engine.nativeStep(sessB, nowSec, stepOutB)
+                            hasBResult = true
+                        }
                         if (++debugTick % 2 == 0) engine.nativeDrainDebugReport(sess) else ""
                     }
                     if (report != null) {
@@ -382,7 +435,12 @@ class RecognitionController(
                         }
                         val newTrackN = stepOut[1].toInt()
                         val newPosSec = stepOut[2]
-                        val newLibIdx = stepOut[8].toInt()
+                        val rawLibIdx = stepOut[8].toInt()
+                        val newLibIdx = mapSessionALib(rawLibIdx)
+                        val bgState = stepOut[24].toInt()
+                        val bgLibIdx = mapSessionALib(stepOut[25].toInt())
+                        val bgTrackN = stepOut[26].toInt()
+                        val bgPosSec = stepOut[27]
                         synchronized(stateLock) {
                             val sameLockedTrack = st == EngineState.LOCKED &&
                                 lastEngineState == EngineState.LOCKED &&
@@ -412,8 +470,31 @@ class RecognitionController(
                             lastWorkerThreads = stepOut[21].toInt()
                             lastCtxActive = stepOut[22] >= 0.5
                             lastCtxSlot = stepOut[23].toInt()
+                            lastBgState = bgState
+                            lastBgLibIndex = bgLibIdx
+                            lastBgTrackN = bgTrackN
+                            lastBgPosSec = bgPosSec
                             if (!sameLockedTrack || posChanged) {
                                 lastStampSec = nowSec
+                            }
+                            if (hasBResult) {
+                                val secSt = stepOutB[0].toInt()
+                                val secTrk = stepOutB[1].toInt()
+                                val secPos = stepOutB[2]
+                                val secLib = mapSessionBLib(stepOutB[8].toInt())
+                                val sameSec = secSt == 2 && lastSecState == 2 && secLib == lastSecLibIndex && secTrk == lastSecTrackN
+                                val secPosChanged = kotlin.math.abs(secPos - lastSecPosSec) > 1e-4
+                                lastSecState = secSt
+                                lastSecLibIndex = secLib
+                                lastSecTrackN = secTrk
+                                lastSecPosSec = secPos
+                                if (!sameSec || secPosChanged) {
+                                    lastSecStampSec = nowSec
+                                }
+                            } else {
+                                lastSecState = 0
+                                lastSecLibIndex = -1
+                                lastSecTrackN = 0
                             }
                         }
 
@@ -424,7 +505,8 @@ class RecognitionController(
 
                     val s = currentSettings
                     val intervalMs = when {
-                        policePack != null && s.enablePolice -> 250L
+                        s.useCustomTuning -> s.customStepMs.toLong().coerceIn(250L, 900L)
+                        policePack != null && s.enablePolice -> if (activeDualSession) 320L else 280L
                         s.sensitivityLevel.code == 2 -> 420L
                         else -> 500L
                     }
@@ -451,50 +533,132 @@ class RecognitionController(
         }, "RecognitionWorker").apply { start() }
     }
 
+    private fun mapSessionALib(rawIdx: Int): Int {
+        if (!activeDualSession) return rawIdx
+        return sessionALibMap.getOrElse(rawIdx) { rawIdx }
+    }
+
+    private fun mapSessionBLib(rawIdx: Int): Int {
+        if (!activeDualSession) return rawIdx
+        if (policeLibIndex >= 0 && rawIdx == policeLibIndex) return policeLibIndex
+        return sessionBLibMap.getOrElse(rawIdx) { rawIdx }
+    }
+
+    private fun destroySessionsLocked() {
+        val oldA = sessionHandle
+        val oldB = sessionBHandle
+        sessionHandle = 0L
+        sessionBHandle = 0L
+        activeDualSession = false
+        sessionALibMap = IntArray(0)
+        sessionBLibMap = IntArray(0)
+        if (oldA != 0L) engine.nativeDestroySession(oldA)
+        if (oldB != 0L) engine.nativeDestroySession(oldB)
+    }
+
+    private fun rebuildSessionsLocked(sampleRate: Int, channels: Int): Long {
+        destroySessionsLocked()
+        val s = currentSettings
+        if (s.engineDualSession) {
+            val bgHandles = ArrayList<Long>()
+            val bgRoles = ArrayList<Int>()
+            val bgMap = ArrayList<Int>()
+            val fgHandles = ArrayList<Long>()
+            val fgRoles = ArrayList<Int>()
+            val fgMap = ArrayList<Int>()
+            for (i in indexHandles.indices) {
+                if (libRoles[i] == 0) {
+                    bgHandles.add(indexHandles[i])
+                    bgRoles.add(0)
+                    bgMap.add(i)
+                } else {
+                    fgHandles.add(indexHandles[i])
+                    fgRoles.add(libRoles[i])
+                    fgMap.add(i)
+                }
+            }
+            val hasFgWork = fgHandles.isNotEmpty() || (policePack != null && policeDurations != null && policeLibIndex >= 0)
+            if (bgHandles.isNotEmpty() && hasFgWork) {
+                val sessA = engine.nativeCreateSessionEx(bgHandles.toLongArray(), bgRoles.toIntArray(), sampleRate, channels)
+                val sessB = if (sessA != 0L) {
+                    engine.nativeCreateSessionEx(fgHandles.toLongArray(), fgRoles.toIntArray(), sampleRate, channels)
+                } else 0L
+                if (sessA != 0L && sessB != 0L) {
+                    configureSessionLocked(sessA, s)
+                    configureSessionLocked(sessB, s)
+                    val convPath = npcConversationsPath
+                    if (!convPath.isNullOrBlank()) {
+                        engine.nativeAttachNpcConversations(sessB, convPath)
+                    }
+                    val pol = policePack
+                    val polDurs = policeDurations
+                    if (pol != null && polDurs != null && policeLibIndex >= 0) {
+                        val ok = engine.nativeAttachPolicePack(
+                            sessB,
+                            pol.fpIndexFile.absolutePath,
+                            pol.packDir.absolutePath,
+                            polDurs,
+                            policeLibIndex
+                        )
+                        engine.nativeSetPoliceEnabled(sessB, ok && s.enablePolice)
+                    }
+                    sessionHandle = sessA
+                    sessionBHandle = sessB
+                    sessionALibMap = bgMap.toIntArray()
+                    sessionBLibMap = fgMap.toIntArray()
+                    activeDualSession = true
+                    activeSampleRate = sampleRate
+                    activeChannels = channels
+                    Log.i("GameSub", "Built DUAL sessions: A(bg=${bgHandles.size}) B(fg=${fgHandles.size}, police=${policePack != null})")
+                    return sessionHandle
+                }
+                if (sessA != 0L) engine.nativeDestroySession(sessA)
+                if (sessB != 0L) engine.nativeDestroySession(sessB)
+                Log.w("GameSub", "Dual session creation failed, falling back to single session")
+            }
+        }
+
+        val sess = engine.nativeCreateSessionEx(indexHandles, libRoles, sampleRate, channels)
+        if (sess == 0L) {
+            _uiState.value = _uiState.value.copy(
+                engineState = EngineState.ERROR,
+                statusMessage = "识别会话创建失败"
+            )
+            return 0L
+        }
+        configureSessionLocked(sess, s)
+        val convPath = npcConversationsPath
+        if (!convPath.isNullOrBlank()) {
+            val cOk = engine.nativeAttachNpcConversations(sess, convPath)
+            Log.i("GameSub", "Attached GSCNV1 conversations ok=$cOk")
+        }
+        val pol = policePack
+        val polDurs = policeDurations
+        if (pol != null && polDurs != null && policeLibIndex >= 0) {
+            val ok = engine.nativeAttachPolicePack(
+                sess,
+                pol.fpIndexFile.absolutePath,
+                pol.packDir.absolutePath,
+                polDurs,
+                policeLibIndex
+            )
+            engine.nativeSetPoliceEnabled(sess, ok && s.enablePolice)
+            Log.i("GameSub", "Attached police pack ok=$ok enabled=${s.enablePolice}")
+        }
+        activeDualSession = false
+        activeSampleRate = sampleRate
+        activeChannels = channels
+        sessionHandle = sess
+        return sessionHandle
+    }
+
     private fun ensureNativeSessionForStream(sampleRate: Int, channels: Int): Long {
         return sessionLock.write {
             if (!running.get()) return@write 0L
             if (sessionHandle != 0L && activeSampleRate == sampleRate && activeChannels == channels) {
                 return@write sessionHandle
             }
-            val old = sessionHandle
-            sessionHandle = 0L
-            if (old != 0L) {
-                engine.nativeDestroySession(old)
-            }
-            val sess = engine.nativeCreateSessionEx(indexHandles, libRoles, sampleRate, channels)
-            if (sess == 0L) {
-                _uiState.value = _uiState.value.copy(
-                    engineState = EngineState.ERROR,
-                    statusMessage = "识别会话创建失败"
-                )
-                return@write 0L
-            }
-            val s = currentSettings
-            engine.nativeConfigure(sess, s.silenceDb.toDouble(), 9, 1.55, s.micGain.toDouble(), broadcastCoastSeconds)
-            engine.nativeConfigureAdvanced(sess, s.sensitivityLevel.code, s.micPolicy.code)
-            val convPath = npcConversationsPath
-            if (!convPath.isNullOrBlank()) {
-                val cOk = engine.nativeAttachNpcConversations(sess, convPath)
-                Log.i("GameSub", "Attached GSCNV1 conversations ok=$cOk")
-            }
-            val pol = policePack
-            val polDurs = policeDurations
-            if (pol != null && polDurs != null && policeLibIndex >= 0) {
-                val ok = engine.nativeAttachPolicePack(
-                    sess,
-                    pol.fpIndexFile.absolutePath,
-                    pol.packDir.absolutePath,
-                    polDurs,
-                    policeLibIndex
-                )
-                engine.nativeSetPoliceEnabled(sess, ok && s.enablePolice)
-                Log.i("GameSub", "Attached police pack ok=$ok enabled=${s.enablePolice}")
-            }
-            activeSampleRate = sampleRate
-            activeChannels = channels
-            sessionHandle = sess
-            sessionHandle
+            rebuildSessionsLocked(sampleRate, channels)
         }
     }
 
@@ -557,6 +721,51 @@ class RecognitionController(
         else -> "Stage$stage"
     }
 
+    private fun ingestPoliceLine(
+        trackN: Int,
+        activeIdx: Int,
+        cue: SubtitleCue,
+        holdMs: Long,
+        nowMs: Long
+    ) {
+        if (cue.srcText.isNotBlank() && cue.srcText != lastHudSrcText) {
+            lastHudSrcText = cue.srcText
+            val store = hudStore
+            if (store != null) {
+                val effects = store.effectsFor(cue.srcText)
+                if (effects.isNotEmpty()) {
+                    currentPoliceHud = hudReducer.apply(effects, nowMs)
+                }
+            }
+            val matchedAgency = StationMediaCatalog.matchPoliceAgency(appContext, cue.srcText, cue.zhText)
+            if (matchedAgency != null) {
+                currentPoliceAgency = matchedAgency
+            }
+        }
+        if (holdMs > 0L) {
+            val feedKey = "${trackN}_${activeIdx}_${cue.zhText}_${cue.srcText}"
+            val existingIdx = policeFeedBuffer.indexOfFirst { it.key == feedKey }
+            if (existingIdx == 0) {
+                policeFeedBuffer[0] = policeFeedBuffer[0].copy(timestampMs = nowMs)
+            } else {
+                if (existingIdx > 0) policeFeedBuffer.removeAt(existingIdx)
+                policeFeedBuffer.add(
+                    0,
+                    PoliceFeedLine(
+                        key = feedKey,
+                        speaker = cue.speaker,
+                        zhText = cue.zhText,
+                        srcText = cue.srcText,
+                        timestampMs = nowMs
+                    )
+                )
+                while (policeFeedBuffer.size > 3) {
+                    policeFeedBuffer.removeAt(policeFeedBuffer.lastIndex)
+                }
+            }
+        }
+    }
+
     private fun publishUiTick() {
         val st: EngineState
         val libIdx: Int
@@ -570,6 +779,15 @@ class RecognitionController(
         val domain: Int
         val effCh: Int
         val fakeSt: Boolean
+        val bgState: Int
+        val bgLibIdx: Int
+        val bgTrackN: Int
+        val bgPosSec: Double
+        val secState: Int
+        val secLibIdx: Int
+        val secTrackN: Int
+        val secPosSec: Double
+        val secStampSec: Double
 
         synchronized(stateLock) {
             st = lastEngineState
@@ -584,6 +802,15 @@ class RecognitionController(
             domain = lastActiveDomain
             effCh = lastEffChannels
             fakeSt = lastFakeStereo
+            bgState = lastBgState
+            bgLibIdx = lastBgLibIndex
+            bgTrackN = lastBgTrackN
+            bgPosSec = lastBgPosSec
+            secState = lastSecState
+            secLibIdx = lastSecLibIndex
+            secTrackN = lastSecTrackN
+            secPosSec = lastSecPosSec
+            secStampSec = lastSecStampSec
         }
 
         val hwBadge = buildString {
@@ -592,97 +819,138 @@ class RecognitionController(
         }
 
         val repos = subtitleRepos
-        val repo = repos.getOrNull(libIdx)
         val settings = currentSettings
         val packNames = loadedPacks.joinToString(" + ") { it.name }
-        val currentPackId = loadedPacks.getOrNull(libIdx)?.id ?: ""
         val nowMs = SystemClock.elapsedRealtime()
+        val nowSec = nowMs / 1000.0
+        val holdMs = (settings.policeMinHoldSec * 1000L).toLong()
 
-        if (st == EngineState.LOCKED && trackN > 0 && repo != null) {
-            val nowSec = nowMs / 1000.0
-            var interpPos = posSec + (nowSec - stampSec) + (settings.syncOffsetMs / 1000.0)
-            if (libIdx == monotonicLib && trackN == monotonicTrack) {
+        // 双路 2 会话：优先处理会话 B（警用 / NPC），完全不阻塞会话 A（电台 / 音乐）
+        var secNpcLib = -1
+        var secNpcTrack = 0
+        var secNpcPos = 0.0
+        if (activeDualSession && secState == 2 && secTrackN > 0) {
+            val secPackId = loadedPacks.getOrNull(secLibIdx)?.id ?: ""
+            val secRepo = repos.getOrNull(secLibIdx)
+            if (secRepo != null) {
+                val secInterp = secPosSec + (nowSec - secStampSec) + (settings.syncOffsetMs / 1000.0)
+                if (secPackId == "police") {
+                    val pCues = secRepo.getTrackCues(secTrackN)
+                    val pRawIdx = secRepo.findActiveCueIndex(pCues, secInterp)
+                    val pIdx = if (pCues.isNotEmpty() && pRawIdx < 0) 0 else pRawIdx
+                    val pCue = when {
+                        pIdx >= 0 && secInterp < pCues[pIdx].endSec -> pCues[pIdx]
+                        pCues.isNotEmpty() -> pCues.getOrNull(pIdx) ?: pCues.first()
+                        else -> null
+                    }
+                    if (pCue != null && (pCue.zhText.isNotBlank() || pCue.srcText.isNotBlank())) {
+                        ingestPoliceLine(secTrackN, pIdx, pCue, holdMs, nowMs)
+                    }
+                } else {
+                    secNpcLib = secLibIdx
+                    secNpcTrack = secTrackN
+                    secNpcPos = secInterp
+                }
+            }
+        }
+
+        // 单会话：如果主结果锁定在警用，先喂进警用滚屏与警情 HUD，随后检查 BG Holder 是否仍在跟踪电台/音乐
+        val primaryPackId = loadedPacks.getOrNull(libIdx)?.id ?: ""
+        var displaySt = st
+        var displayLib = libIdx
+        var displayTrack = trackN
+        var displayPos = posSec
+        var displayStamp = stampSec
+        var displayDomain = domain
+
+        if (!activeDualSession && st == EngineState.LOCKED && trackN > 0 && primaryPackId == "police") {
+            val pRepo = repos.getOrNull(libIdx)
+            if (pRepo != null) {
+                val pInterp = posSec + (nowSec - stampSec) + (settings.syncOffsetMs / 1000.0)
+                val pCues = pRepo.getTrackCues(trackN)
+                val pRawIdx = pRepo.findActiveCueIndex(pCues, pInterp)
+                val pIdx = if (pCues.isNotEmpty() && pRawIdx < 0) 0 else pRawIdx
+                val pCue = when {
+                    pIdx >= 0 && pInterp < pCues[pIdx].endSec -> pCues[pIdx]
+                    pCues.isNotEmpty() -> pCues.getOrNull(pIdx) ?: pCues.first()
+                    else -> null
+                }
+                if (pCue != null && (pCue.zhText.isNotBlank() || pCue.srcText.isNotBlank())) {
+                    ingestPoliceLine(trackN, pIdx, pCue, holdMs, nowMs)
+                }
+            }
+            // 若底层 BG Holder 正稳稳跟踪电台/音乐，且启用了警用滚屏，让主字幕区继续走电台不断！
+            if (holdMs > 0L && bgState == 2 && bgTrackN > 0 && bgLibIdx >= 0 && bgLibIdx != libIdx) {
+                displayLib = bgLibIdx
+                displayTrack = bgTrackN
+                displayPos = bgPosSec
+                displayStamp = stampSec
+                displayDomain = 0
+            }
+        } else if (activeDualSession && (st != EngineState.LOCKED || trackN <= 0) && secNpcTrack > 0 && secNpcLib >= 0) {
+            // 双会话下：会话 A 未锁定但会话 B 锁定了路人 NPC → 主区显示 NPC
+            displaySt = EngineState.LOCKED
+            displayLib = secNpcLib
+            displayTrack = secNpcTrack
+            displayPos = secNpcPos
+            displayStamp = nowSec
+            displayDomain = 1
+        }
+
+        if (holdMs > 0L) {
+            policeFeedBuffer.removeAll { nowMs - it.timestampMs > holdMs }
+        } else {
+            policeFeedBuffer.clear()
+        }
+        val currentFeed = policeFeedBuffer.toList()
+        if (currentPoliceHud != null) {
+            currentPoliceHud = hudReducer.currentSnapshot(nowMs)
+        }
+
+        val repo = repos.getOrNull(displayLib)
+        val currentPackId = loadedPacks.getOrNull(displayLib)?.id ?: ""
+
+        if (displaySt == EngineState.LOCKED && displayTrack > 0 && repo != null) {
+            var interpPos = displayPos + (nowSec - displayStamp) + (settings.syncOffsetMs / 1000.0)
+            if (displayLib == monotonicLib && displayTrack == monotonicTrack) {
                 if (interpPos < monotonicPos && (monotonicPos - interpPos) < 1.5) {
                     interpPos = monotonicPos
                 } else {
                     monotonicPos = interpPos
                 }
             } else {
-                monotonicLib = libIdx
-                monotonicTrack = trackN
+                monotonicLib = displayLib
+                monotonicTrack = displayTrack
                 monotonicPos = interpPos
             }
-            val track = repo.getTrack(trackN)
-            val cues = repo.getTrackCues(trackN)
+            val track = repo.getTrack(displayTrack)
+            val cues = repo.getTrackCues(displayTrack)
             val rawActiveIdx = repo.findActiveCueIndex(cues, interpPos)
-            // 警用播报片段通常很短，引擎锁定时 interpPos 常已逼近或刚越过 endSec；兜底取最近句避免漏显/一闪而过
             val activeIdx = if (currentPackId == "police" && cues.isNotEmpty() && rawActiveIdx < 0) 0 else rawActiveIdx
             val cue = when {
                 activeIdx >= 0 && interpPos < cues[activeIdx].endSec -> cues[activeIdx]
                 currentPackId == "police" && cues.isNotEmpty() -> cues.getOrNull(activeIdx) ?: cues.first()
                 else -> null
             }
-            val hasText = cue != null && (cue.zhText.isNotBlank() || cue.srcText.isNotBlank())
-            val holdMs = (settings.policeMinHoldSec * 1000L).toLong()
-            if (currentPackId == "police" && cue != null && hasText) {
-                if (cue.srcText.isNotBlank() && cue.srcText != lastHudSrcText) {
-                    lastHudSrcText = cue.srcText
-                    val store = hudStore
-                    if (store != null) {
-                        val effects = store.effectsFor(cue.srcText)
-                        if (effects.isNotEmpty()) {
-                            currentPoliceHud = hudReducer.apply(effects, nowMs)
-                        }
-                    }
-                }
-                if (holdMs > 0L) {
-                    val feedKey = "${trackN}_${activeIdx}_${cue.zhText}_${cue.srcText}"
-                    val existingIdx = policeFeedBuffer.indexOfFirst { it.key == feedKey }
-                    if (existingIdx == 0) {
-                        policeFeedBuffer[0] = policeFeedBuffer[0].copy(timestampMs = nowMs)
-                    } else {
-                        if (existingIdx > 0) policeFeedBuffer.removeAt(existingIdx)
-                        policeFeedBuffer.add(
-                            0,
-                            PoliceFeedLine(
-                                key = feedKey,
-                                speaker = cue.speaker,
-                                zhText = cue.zhText,
-                                srcText = cue.srcText,
-                                timestampMs = nowMs
-                            )
-                        )
-                        while (policeFeedBuffer.size > 3) {
-                            policeFeedBuffer.removeAt(policeFeedBuffer.lastIndex)
-                        }
-                    }
-                }
-            }
-            if (holdMs > 0L) {
-                policeFeedBuffer.removeAll { nowMs - it.timestampMs > holdMs }
-            } else {
-                policeFeedBuffer.clear()
-            }
-            val currentFeed = policeFeedBuffer.toList()
-            if (currentPoliceHud != null) {
-                currentPoliceHud = hudReducer.currentSnapshot(nowMs)
-            }
+            val stationEn = track?.stationEn ?: ""
+            val stationZh = track?.stationZh ?: ""
             val station = when {
                 track == null -> ""
-                track.stationZh.isNotEmpty() && track.stationEn.isNotEmpty() ->
-                    "${track.stationZh} · ${track.stationEn}"
-                track.stationZh.isNotEmpty() -> track.stationZh
-                track.stationEn.isNotEmpty() -> track.stationEn
+                stationZh.isNotEmpty() && stationEn.isNotEmpty() -> "$stationZh · $stationEn"
+                stationZh.isNotEmpty() -> stationZh
+                stationEn.isNotEmpty() -> stationEn
                 else -> track.title
             }
-            val domainTag = if (domain == 1) "前景" else ""
-            val liveState = SubtitleUiState(
-                engineState = st,
+            val domainTag = if (displayDomain == 1) "前景" else ""
+            _uiState.value = SubtitleUiState(
+                engineState = displaySt,
                 statusMessage = station.ifEmpty { "已锁定" },
                 stationName = station,
+                stationEn = stationEn,
+                stationZh = stationZh,
                 trackTitle = track?.title ?: "",
-                libIndex = libIdx,
-                trackN = trackN,
+                libIndex = displayLib,
+                trackN = displayTrack,
                 cues = cues,
                 activeCueIndex = activeIdx,
                 zhText = cue?.zhText ?: "",
@@ -697,59 +965,28 @@ class RecognitionController(
                 isRunning = true,
                 activeDomainTag = domainTag,
                 hardwareSummaryBadge = hwBadge,
-                audioSourceLabel = audioSourceLabel,
+                audioSourceLabel = if (isExternalWiredInput) "有线输入" else audioSourceLabel,
+                isExternalWiredInput = isExternalWiredInput,
+                effectiveDualSession = activeDualSession,
                 policeHud = currentPoliceHud,
                 hudPackReady = hudStore != null,
+                policeAgency = currentPoliceAgency,
                 policeFeed = currentFeed
             )
-
-            if (currentPackId == "police" && hasText && settings.policeMinHoldSec > 0f) {
-                val key = "${trackN}_${activeIdx}_${cue!!.zhText}_${cue.srcText}"
-                if (key != heldPoliceKey || nowMs >= heldPoliceUntilMs) {
-                    heldPoliceKey = key
-                    heldPoliceUntilMs = nowMs + (settings.policeMinHoldSec * 1000L).toLong()
-                }
-                heldPoliceState = liveState
-                _uiState.value = liveState
-            } else if (settings.policeMinHoldSec > 0f && heldPoliceState != null && nowMs < heldPoliceUntilMs && currentPackId == "police") {
-                _uiState.value = heldPoliceState!!.copy(
-                    levelDb = levelDb,
-                    matchMs = matchMs,
-                    hardwareSummaryBadge = hwBadge,
-                    audioSourceLabel = audioSourceLabel,
-                    isRunning = true,
-                    policeHud = currentPoliceHud,
-                    hudPackReady = hudStore != null,
-                    policeFeed = currentFeed
-                )
-            } else if (domain == 1 && hasText) {
-                heldPoliceState = null
-                heldPoliceUntilMs = 0L
-                heldPoliceKey = ""
-                _uiState.value = liveState
-            } else {
-                heldPoliceState = null
-                heldPoliceUntilMs = 0L
-                _uiState.value = liveState
-            }
         } else {
-            val holdMs = (settings.policeMinHoldSec * 1000L).toLong()
-            if (holdMs > 0L) {
-                policeFeedBuffer.removeAll { nowMs - it.timestampMs > holdMs }
-            } else {
-                policeFeedBuffer.clear()
-            }
-            val currentFeed = policeFeedBuffer.toList()
-            heldPoliceState = null
-            heldPoliceUntilMs = 0L
-            heldPoliceKey = ""
-            if (currentPoliceHud != null) {
-                currentPoliceHud = hudReducer.currentSnapshot(nowMs)
+            // 播报自然结束回到待机监听时，不再标红吓人提示“信号丢失”，统一温和展示“监听中”
+            val gentleState = if (st == EngineState.LOST) EngineState.SEARCHING else st
+            val gentleMsg = when {
+                currentFeed.isNotEmpty() -> "警用电台"
+                gentleState == EngineState.SEARCHING -> "监听中"
+                else -> gentleState.label
             }
             _uiState.value = SubtitleUiState(
-                engineState = st,
-                statusMessage = st.label,
+                engineState = if (currentFeed.isNotEmpty()) EngineState.LOCKED else gentleState,
+                statusMessage = gentleMsg,
                 stationName = "",
+                stationEn = "",
+                stationZh = "",
                 trackTitle = "",
                 libIndex = 0,
                 trackN = 0,
@@ -763,13 +1000,16 @@ class RecognitionController(
                 votes = votes,
                 confidence = conf,
                 packName = packNames,
-                packId = "",
+                packId = if (currentFeed.isNotEmpty()) "police" else "",
                 isRunning = true,
                 activeDomainTag = "",
                 hardwareSummaryBadge = hwBadge,
-                audioSourceLabel = audioSourceLabel,
+                audioSourceLabel = if (isExternalWiredInput) "有线输入" else audioSourceLabel,
+                isExternalWiredInput = isExternalWiredInput,
+                effectiveDualSession = activeDualSession,
                 policeHud = currentPoliceHud,
                 hudPackReady = hudStore != null,
+                policeAgency = currentPoliceAgency,
                 policeFeed = currentFeed
             )
         }
@@ -784,12 +1024,31 @@ class RecognitionController(
             captureThread = Thread({
                 Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
                 val listener = object : CaptureStreamListener {
-                    override fun onStreamStarted(tier: CaptureTier) { activeTierBadge = "${tier.sampleRate / 1000}k·${tier.channels}ch"; ensureNativeSessionForStream(tier.sampleRate, tier.channels) }
+                    override fun onStreamStarted(tier: CaptureTier) {
+                        val external = tier.tierNum == 1 ||
+                            tier.description.contains("外接") ||
+                            tier.id.contains("ext", ignoreCase = true)
+                        isExternalWiredInput = external
+                        activeTierBadge = "${tier.sampleRate / 1000}k·${tier.channels}ch" + if (external) "·有线" else ""
+                        ensureNativeSessionForStream(tier.sampleRate, tier.channels)
+                        sessionLock.write {
+                            configureSessionLocked(sessionHandle, currentSettings)
+                            configureSessionLocked(sessionBHandle, currentSettings)
+                        }
+                    }
                     override fun onPcm16Frames(samples: ShortArray, frames: Int) = sessionLock.read {
-                        val s = sessionHandle; if (running.get() && s != 0L && frames > 0) engine.nativePushInterleavedPcm16(s, samples, frames)
+                        if (!running.get() || frames <= 0) return@read
+                        val s = sessionHandle
+                        val b = sessionBHandle
+                        if (s != 0L) engine.nativePushInterleavedPcm16(s, samples, frames)
+                        if (b != 0L) engine.nativePushInterleavedPcm16(b, samples, frames)
                     }
                     override fun onFloatFrames(samples: FloatArray, frames: Int) = sessionLock.read {
-                        val s = sessionHandle; if (running.get() && s != 0L && frames > 0) engine.nativePushInterleavedFloat(s, samples, frames)
+                        if (!running.get() || frames <= 0) return@read
+                        val s = sessionHandle
+                        val b = sessionBHandle
+                        if (s != 0L) engine.nativePushInterleavedFloat(s, samples, frames)
+                        if (b != 0L) engine.nativePushInterleavedFloat(b, samples, frames)
                     }
                     override fun onCaptureFatal(message: String) { _uiState.value = _uiState.value.copy(engineState = EngineState.ERROR, statusMessage = message) }
                 }
@@ -1089,13 +1348,9 @@ class RecognitionController(
         // teardown 未完成时绝不销毁会话（chiaki 可能仍在写）；由 executor 任务负责。
         if (teardownPhase == null) {
             sessionLock.write {
-                val sess = sessionHandle
-                sessionHandle = 0L
+                destroySessionsLocked()
                 activeSampleRate = 0
                 activeChannels = 0
-                if (sess != 0L) {
-                    engine.nativeDestroySession(sess)
-                }
             }
         }
         _uiState.value = _uiState.value.copy(isRunning = false)

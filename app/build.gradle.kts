@@ -12,8 +12,8 @@ android {
         applicationId = "com.gtaviradio.subtitles"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.3.1"
+        versionCode = 7
+        versionName = "1.4.0-hud"
 
         externalNativeBuild {
             cmake {
@@ -43,6 +43,18 @@ android {
         }
     }
 
+    signingConfigs {
+        create("fixedDebug") {
+            val ks = file("ci-fixed.keystore")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -51,7 +63,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (file("ci-fixed.keystore").exists()) {
+                signingConfigs.getByName("fixedDebug")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
         debug {
             isMinifyEnabled = false

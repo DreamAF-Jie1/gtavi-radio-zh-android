@@ -1,11 +1,17 @@
 package com.gtaviradio.subtitles.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +35,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.RemoveRedEye
+import androidx.compose.material.icons.outlined.TextDecrease
+import androidx.compose.material.icons.outlined.TextIncrease
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -45,18 +57,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gtaviradio.subtitles.audio.EngineState
 import com.gtaviradio.subtitles.audio.SubtitleUiState
 import com.gtaviradio.subtitles.data.LanguageMode
+import com.gtaviradio.subtitles.data.StationMediaCatalog
+import com.gtaviradio.subtitles.data.StationVisualInfo
 import com.gtaviradio.subtitles.data.SubtitleCue
 import com.gtaviradio.subtitles.data.SubtitleSettings
 import kotlinx.coroutines.delay
@@ -68,38 +86,73 @@ fun SubtitleScreen(
     settings: SubtitleSettings,
     hasMicPermission: Boolean,
     onRequestMicPermission: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onQuickUpdate: ((SubtitleSettings) -> SubtitleSettings) -> Unit
 ) {
-    // Auto-fade HUD controls after 3.5s of inactivity for OLED burn-in protection
-    var hudVisible by remember { mutableStateOf(true) }
+    val context = LocalContext.current
+
+    // 底部快捷栏：无操作 3.5 秒自动隐藏（不占用屏幕顶部，警情卡片永远自然贴边）
+    var dockVisible by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(interactionTick) {
-        hudVisible = true
+        dockVisible = true
         delay(3500L)
-        hudVisible = false
+        dockVisible = false
     }
 
     val showPoliceFeed = settings.policeMinHoldSec > 0.1f && uiState.policeFeed.isNotEmpty()
     val showMainList = uiState.cues.isNotEmpty() && !(showPoliceFeed && uiState.packId == "police")
+    val hasPoliceHud = settings.showPoliceHudCard && uiState.policeHud != null && uiState.policeHud.hasContent
 
-    var centerStatusVisible by remember { mutableStateOf(true) }
-    LaunchedEffect(uiState.engineState, uiState.statusMessage, interactionTick, showMainList, showPoliceFeed) {
-        if (!showMainList && !showPoliceFeed) {
-            centerStatusVisible = true
-            if (uiState.engineState != EngineState.LOADING && uiState.engineState != EngineState.ERROR) {
-                delay(3500L)
-                centerStatusVisible = false
-            }
-        } else {
-            centerStatusVisible = false
-        }
+    // 当前活跃的视觉台标/警徽信息
+    val effectivePackId = when {
+        showMainList -> uiState.packId
+        showPoliceFeed || hasPoliceHud -> "police"
+        else -> uiState.packId
     }
+    val stationVisual = remember(
+        effectivePackId,
+        uiState.stationEn,
+        uiState.stationZh,
+        uiState.trackTitle,
+        uiState.policeAgency
+    ) {
+        if (effectivePackId.isEmpty()) null
+        else StationMediaCatalog.resolveStationVisual(
+            packId = effectivePackId,
+            stationEn = uiState.stationEn,
+            stationZh = uiState.stationZh,
+            trackTitle = uiState.trackTitle,
+            policeAgency = uiState.policeAgency
+        )
+    }
+
+    val targetTopBg = when {
+        settings.pureBlackMode -> Color.Black
+        stationVisual != null -> stationVisual.glowTop
+        else -> Color(0xFF0A0D1A)
+    }
+    val targetBottomBg = when {
+        settings.pureBlackMode -> Color.Black
+        stationVisual != null -> stationVisual.glowBottom
+        else -> Color(0xFF14091B)
+    }
+    val animTopBg by animateColorAsState(targetValue = targetTopBg, animationSpec = tween(700), label = "bgTop")
+    val animBottomBg by animateColorAsState(targetValue = targetBottomBg, animationSpec = tween(700), label = "bgBottom")
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black) // Pure OLED black
+            .background(
+                if (settings.pureBlackMode) {
+                    Brush.verticalGradient(listOf(Color.Black, Color.Black))
+                } else {
+                    Brush.linearGradient(
+                        colors = listOf(animTopBg, Color(0xFF05070C), animBottomBg)
+                    )
+                }
+            )
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -111,6 +164,7 @@ fun SubtitleScreen(
                 }
             }
     ) {
+        val isWideScreen = maxWidth >= 700.dp
         val screenHeight = maxHeight
         val listState = rememberLazyListState()
         var userTouchedScroll by remember { mutableStateOf(false) }
@@ -132,7 +186,6 @@ fun SubtitleScreen(
 
         LaunchedEffect(isDragging, listState.isScrollInProgress) {
             if (!isDragging && !listState.isScrollInProgress && userTouchedScroll) {
-                // Wait 1 second after finger release & fling settle, then return to current subtitle
                 delay(1000L)
                 userTouchedScroll = false
                 val target = uiState.activeCueIndex.coerceAtLeast(0)
@@ -151,7 +204,6 @@ fun SubtitleScreen(
             }
         }
 
-        // Centered lyrics-style scrolling subtitles
         if (!hasMicPermission) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
@@ -164,132 +216,563 @@ fun SubtitleScreen(
                     modifier = Modifier.size(48.dp)
                 )
                 Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "需要麦克风权限以实时监听游戏外放音频",
-                    color = Color.White,
-                    fontSize = 18.sp
-                )
+                Text("需要音频输入权限以接收外接声卡或麦克风信号", color = Color.White, fontSize = 18.sp)
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = onRequestMicPermission,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF4D8D))
                 ) {
-                    Text("授予麦克风权限", color = Color.White)
+                    Text("授予音频权限", color = Color.White)
                 }
             }
-        } else if (showMainList) {
-            LazyColumn(
-                state = listState,
+        } else if (isWideScreen) {
+            // ================= 横屏平板主布局（左图/警情卡 + 右双语大字幕/3条警用滚屏） =================
+            val hudOnLeft = settings.hudPositionLeft
+            val showLeftPanel = !settings.pureBlackMode && (stationVisual != null || (hudOnLeft && hasPoliceHud))
+
+            Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = settings.horizontalMarginDp.dp),
-                contentPadding = PaddingValues(vertical = screenHeight * 0.40f),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp)
             ) {
-                itemsIndexed(
-                    items = uiState.cues,
-                    key = { idx, cue -> "${uiState.libIndex}_${uiState.trackN}_${idx}_${cue.startSec}" }
-                ) { index, cue ->
-                    val distance = if (uiState.activeCueIndex >= 0) abs(index - uiState.activeCueIndex) else index + 1
-                    val isActive = index == uiState.activeCueIndex
-                    LyricCueItem(
-                        cue = cue,
-                        isActive = isActive,
-                        distance = distance,
-                        packId = uiState.packId,
-                        settings = settings
-                    )
+                // 左侧视觉列（默认左上贴边警情状态卡 + 下方高清台标/警徽）
+                if (showLeftPanel || (hudOnLeft && hasPoliceHud)) {
+                    Column(
+                        modifier = Modifier
+                            .width(340.dp)
+                            .fillMaxHeight(),
+                        verticalArrangement = if (hudOnLeft && hasPoliceHud) Arrangement.Top else Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (hudOnLeft && hasPoliceHud) {
+                            PoliceHudCard(
+                                snapshot = uiState.policeHud,
+                                visible = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(20.dp))
+                        }
+                        if (!settings.pureBlackMode && stationVisual != null) {
+                            StationBadgePanel(
+                                visual = stationVisual,
+                                compact = hudOnLeft && hasPoliceHud
+                            )
+                        }
+                    }
+                }
+
+                // 主内容区（电台/歌词/NPC 滚动 + 警用最近 3 条丝滑滚屏 + 待机画面）
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    when {
+                        showMainList && showPoliceFeed -> {
+                            // 双路/双域同屏：上方紧凑警用 3 条滚屏 + 下方电台/歌词主字幕
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                PoliceFeedOverlay(
+                                    lines = uiState.policeFeed,
+                                    settings = settings,
+                                    compactMode = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    MainSubtitleList(
+                                        listState = listState,
+                                        uiState = uiState,
+                                        settings = settings,
+                                        verticalPadding = screenHeight * 0.22f
+                                    )
+                                }
+                            }
+                        }
+                        showMainList -> {
+                            MainSubtitleList(
+                                listState = listState,
+                                uiState = uiState,
+                                settings = settings,
+                                verticalPadding = screenHeight * 0.36f
+                            )
+                        }
+                        showPoliceFeed -> {
+                            PoliceFeedOverlay(
+                                lines = uiState.policeFeed,
+                                settings = settings,
+                                compactMode = false,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .fillMaxWidth()
+                            )
+                        }
+                        else -> {
+                            IdleSplashPanel(
+                                uiState = uiState,
+                                pureBlackMode = settings.pureBlackMode,
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                        }
+                    }
+                }
+
+                // 若用户在设置里把警情卡切到右侧，则自然贴右上角（不悬空！）
+                if (!hudOnLeft && hasPoliceHud) {
+                    Column(
+                        modifier = Modifier
+                            .width(340.dp)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.Top,
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        PoliceHudCard(
+                            snapshot = uiState.policeHud,
+                            visible = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
-        } else if (!showPoliceFeed) {
-            // Subtle centered status when searching / lost; auto-fades to pure OLED black after 3.5s
-            AnimatedVisibility(
-                visible = centerStatusVisible,
-                enter = fadeIn(tween(250)),
-                exit = fadeOut(tween(800)),
-                modifier = Modifier.align(Alignment.Center)
+        } else {
+            // ================= 竖屏/小屏兼容布局 =================
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = uiState.statusMessage,
-                    color = Color.White.copy(alpha = 0.28f),
-                    fontSize = 16.sp
-                )
+                if (hasPoliceHud) {
+                    PoliceHudCard(
+                        snapshot = uiState.policeHud,
+                        visible = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when {
+                        showMainList && showPoliceFeed -> {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                PoliceFeedOverlay(
+                                    lines = uiState.policeFeed,
+                                    settings = settings,
+                                    compactMode = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    MainSubtitleList(
+                                        listState = listState,
+                                        uiState = uiState,
+                                        settings = settings,
+                                        verticalPadding = screenHeight * 0.20f
+                                    )
+                                }
+                            }
+                        }
+                        showMainList -> {
+                            MainSubtitleList(
+                                listState = listState,
+                                uiState = uiState,
+                                settings = settings,
+                                verticalPadding = screenHeight * 0.34f
+                            )
+                        }
+                        showPoliceFeed -> {
+                            PoliceFeedOverlay(
+                                lines = uiState.policeFeed,
+                                settings = settings,
+                                compactMode = false,
+                                modifier = Modifier.align(Alignment.Center).fillMaxWidth()
+                            )
+                        }
+                        else -> {
+                            IdleSplashPanel(
+                                uiState = uiState,
+                                pureBlackMode = settings.pureBlackMode,
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        // 警用电台最近 3 条滚动播报（无电台/NPC 时居中大字；有电台/NPC 时左上避让显示；宽屏自动避开右上警情状态卡）
-        if (hasMicPermission && showPoliceFeed) {
-            val isWideScreen = maxWidth >= 700.dp
-            val hudRightReserve = if (isWideScreen && settings.showPoliceHudCard && uiState.policeHud != null) 384.dp else 24.dp
-            PoliceFeedOverlay(
-                lines = uiState.policeFeed,
+        // ================= 底部自动淡出悬浮快捷控制栏（彻底解放顶部空间） =================
+        AnimatedVisibility(
+            visible = dockVisible || !hasMicPermission,
+            enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 2 },
+            exit = fadeOut(tween(420)) + slideOutVertically(tween(320)) { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 18.dp, start = 20.dp, end = 20.dp)
+        ) {
+            BottomQuickDock(
+                uiState = uiState,
                 settings = settings,
-                compactCorner = showMainList,
-                modifier = if (showMainList) {
-                    Modifier
-                        .align(Alignment.TopStart)
-                        .padding(top = 72.dp, start = 24.dp, end = hudRightReserve)
-                } else {
-                    Modifier
-                        .align(Alignment.Center)
-                        .padding(
-                            start = if (isWideScreen) 24.dp else 0.dp,
-                            end = if (isWideScreen && settings.showPoliceHudCard && uiState.policeHud != null) 384.dp else 0.dp
-                        )
+                onInteract = { interactionTick++ },
+                onQuickUpdate = { transform ->
+                    interactionTick++
+                    onQuickUpdate(transform)
+                },
+                onOpenSettings = {
+                    interactionTick++
+                    onOpenSettings()
                 }
             )
         }
+    }
+}
 
-        // 采集卡同款实时警情状态卡（横屏平板默认右上角，避开顶部胶囊与居中大字幕）
-        PoliceHudCard(
-            snapshot = uiState.policeHud,
-            visible = settings.showPoliceHudCard && hasMicPermission,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 72.dp, end = 24.dp)
-        )
+@Composable
+private fun MainSubtitleList(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    uiState: SubtitleUiState,
+    settings: SubtitleSettings,
+    verticalPadding: androidx.compose.ui.unit.Dp
+) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = (settings.horizontalMarginDp * 0.5f).coerceIn(8f, 64f).dp),
+        contentPadding = PaddingValues(vertical = verticalPadding),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        itemsIndexed(
+            items = uiState.cues,
+            key = { idx, cue -> "${uiState.libIndex}_${uiState.trackN}_${idx}_${cue.startSec}" }
+        ) { index, cue ->
+            val distance = if (uiState.activeCueIndex >= 0) abs(index - uiState.activeCueIndex) else index + 1
+            val isActive = index == uiState.activeCueIndex
+            LyricCueItem(
+                cue = cue,
+                isActive = isActive,
+                distance = distance,
+                packId = uiState.packId,
+                settings = settings
+            )
+        }
+    }
+}
 
-        // Auto-fading HUD (status pill + settings button)
-        AnimatedVisibility(
-            visible = hudVisible || !hasMicPermission,
-            enter = fadeIn(tween(250)),
-            exit = fadeOut(tween(600)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-        ) {
-            Row(
+@Composable
+private fun StationBadgePanel(
+    visual: StationVisualInfo,
+    compact: Boolean
+) {
+    val context = LocalContext.current
+    val bmp = remember(visual.logoAsset) {
+        visual.logoAsset?.let { StationMediaCatalog.loadLogoBitmap(context, it) }
+    }
+    val logoSize = if (compact) 118.dp else 188.dp
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+    ) {
+        if (bmp != null) {
+            val shape = if (visual.isSquareArtwork) RoundedCornerShape(22.dp) else RoundedCornerShape(16.dp)
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .size(logoSize)
+                    .clip(shape)
+                    .background(Color.White.copy(alpha = 0.04f))
+                    .padding(if (visual.isSquareArtwork) 0.dp else 10.dp),
+                contentAlignment = Alignment.Center
             ) {
-                if (settings.showStatusPill) {
-                    StatusPill(uiState = uiState)
-                } else {
-                    Spacer(Modifier.width(1.dp))
-                }
+                Image(
+                    bitmap = bmp,
+                    contentDescription = visual.titleZh,
+                    contentScale = if (visual.isSquareArtwork) ContentScale.Crop else ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
+        }
+        Text(
+            text = visual.titleZh,
+            color = Color.White.copy(alpha = 0.94f),
+            fontSize = if (compact) 16.sp else 20.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        if (visual.titleEn.isNotBlank() && visual.titleEn != visual.titleZh) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = visual.titleEn,
+                color = Color.White.copy(alpha = 0.56f),
+                fontSize = if (compact) 12.sp else 13.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
 
-                IconButton(
-                    onClick = {
-                        interactionTick++
-                        onOpenSettings()
-                    },
+@Composable
+private fun IdleSplashPanel(
+    uiState: SubtitleUiState,
+    pureBlackMode: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    if (pureBlackMode) {
+        Text(
+            text = uiState.statusMessage,
+            color = Color.White.copy(alpha = 0.26f),
+            fontSize = 15.sp,
+            modifier = modifier
+        )
+        return
+    }
+    val gtaLogo = remember { StationMediaCatalog.loadLogoBitmap(context, "idle-gta6-logo") }
+    val rockstarLogo = remember { StationMediaCatalog.loadLogoBitmap(context, "idle-rockstar-logo") }
+
+    Column(
+        modifier = modifier.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(24.dp)
+        ) {
+            if (rockstarLogo != null) {
+                Image(
+                    bitmap = rockstarLogo,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.10f))
+                        .size(74.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .alpha(0.88f)
+                )
+            }
+            if (gtaLogo != null) {
+                Image(
+                    bitmap = gtaLogo,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .height(106.dp)
+                        .alpha(0.90f)
+                )
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Text(
+            text = when (uiState.engineState) {
+                EngineState.LOADING -> uiState.statusMessage
+                EngineState.ERROR -> uiState.statusMessage
+                else -> "正在监听游戏音频 · 轻点屏幕调出快捷栏"
+            },
+            color = Color.White.copy(alpha = 0.45f),
+            fontSize = 14.sp
+        )
+    }
+}
+
+@Composable
+private fun BottomQuickDock(
+    uiState: SubtitleUiState,
+    settings: SubtitleSettings,
+    onInteract: () -> Unit,
+    onQuickUpdate: ((SubtitleSettings) -> SubtitleSettings) -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val dotColor = when (uiState.engineState) {
+        EngineState.LOCKED -> Color(0xFF34D399)
+        EngineState.SWITCHING -> Color(0xFFFBBF24)
+        EngineState.SEARCHING -> Color(0xFF60A5FA)
+        EngineState.LOADING -> Color(0xFFA78BFA)
+        EngineState.LOST -> Color(0xFF60A5FA)
+        EngineState.ERROR -> Color(0xFFF87171)
+    }
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0xD910151F))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // 状态点 + 来源 + 实时电平条
+        if (settings.showStatusPill) {
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Text(
+                text = uiState.statusMessage.ifBlank { "监听中" },
+                color = Color.White.copy(alpha = 0.90f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (uiState.isRunning) {
+                val normLevel = ((uiState.levelDb + 75f) / 60f).coerceIn(0f, 1f)
+                val clipping = uiState.levelDb > -1.0f
+                Box(
+                    modifier = Modifier
+                        .width(40.dp)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "字幕设置",
-                        tint = Color.White.copy(alpha = 0.85f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(normLevel)
+                            .height(5.dp)
+                            .background(if (clipping) Color(0xFFEF4444) else dotColor.copy(alpha = 0.9f))
+                    )
+                }
+                if (uiState.matchMs > 0f) {
+                    val modeTag = if (uiState.effectiveDualSession) "双路 · " else ""
+                    Text(
+                        text = "$modeTag${uiState.matchMs.toInt()}ms",
+                        color = Color.White.copy(alpha = 0.48f),
+                        fontSize = 11.5.sp
                     )
                 }
             }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(18.dp)
+                    .background(Color.White.copy(alpha = 0.14f))
+            )
         }
+
+        // 字号 A- / A+
+        DockIconChip(
+            icon = Icons.Outlined.TextDecrease,
+            desc = "缩小字号",
+            onClick = { onQuickUpdate { it.copy(fontSizeSp = (it.fontSizeSp - 2f).coerceAtLeast(16f)) } }
+        )
+        Text(
+            text = "${settings.fontSizeSp.toInt()}",
+            color = Color.White.copy(alpha = 0.78f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium
+        )
+        DockIconChip(
+            icon = Icons.Outlined.TextIncrease,
+            desc = "放大字号",
+            onClick = { onQuickUpdate { it.copy(fontSizeSp = (it.fontSizeSp + 2f).coerceAtMost(52f)) } }
+        )
+
+        // 中英双语 / 仅中文 / 仅原文循环切换
+        DockTextChip(
+            icon = Icons.Outlined.Translate,
+            label = settings.languageMode.label,
+            active = true,
+            onClick = {
+                val next = when (settings.languageMode) {
+                    LanguageMode.BILINGUAL -> LanguageMode.ZH_ONLY
+                    LanguageMode.ZH_ONLY -> LanguageMode.EN_ONLY
+                    LanguageMode.EN_ONLY -> LanguageMode.BILINGUAL
+                }
+                onQuickUpdate { it.copy(languageMode = next) }
+            }
+        )
+
+        // 警情状态卡 HUD 一键开关
+        DockTextChip(
+            icon = Icons.Outlined.RemoveRedEye,
+            label = "警情卡",
+            active = settings.showPoliceHudCard,
+            onClick = { onQuickUpdate { it.copy(showPoliceHudCard = !it.showPoliceHudCard) } }
+        )
+
+        // 纯黑极简 / 台标氛围一键切换
+        DockTextChip(
+            icon = Icons.Outlined.DarkMode,
+            label = if (settings.pureBlackMode) "纯黑" else "台标",
+            active = !settings.pureBlackMode,
+            onClick = { onQuickUpdate { it.copy(pureBlackMode = !it.pureBlackMode) } }
+        )
+
+        // 完整设置按钮
+        IconButton(
+            onClick = {
+                onInteract()
+                onOpenSettings()
+            },
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.12f))
+        ) {
+            Icon(
+                imageVector = Icons.Default.Settings,
+                contentDescription = "完整设置",
+                tint = Color.White,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DockIconChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    desc: String,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.08f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(imageVector = icon, contentDescription = desc, tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(17.dp))
+    }
+}
+
+@Composable
+private fun DockTextChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (active) Color(0x3338BDF8) else Color.White.copy(alpha = 0.07f))
+            .border(1.dp, if (active) Color(0x6638BDF8) else Color.Transparent, RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) Color(0xFF7DD3FC) else Color.White.copy(alpha = 0.65f),
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = label,
+            color = if (active) Color.White else Color.White.copy(alpha = 0.65f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium
+        )
     }
 }
 
@@ -344,15 +827,15 @@ private fun LyricCueItem(
             .fillMaxWidth()
             .alpha(animAlpha)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (isActive && settings.bgOpacity > 0.01f) Color(0xFF121212).copy(alpha = settings.bgOpacity * 0.5f) else Color.Transparent)
+            .background(if (isActive && settings.bgOpacity > 0.01f) Color(0xFF0B0F17).copy(alpha = settings.bgOpacity * 0.55f) else Color.Transparent)
             .padding(horizontal = 20.dp, vertical = if (isActive) 10.dp else 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (isActive && cue.speaker.isNotBlank()) {
             Text(
-                text = cue.speaker,
+                text = StationMediaCatalog.localizedSpeaker(cue.speaker),
                 color = speakerColor,
-                fontSize = (settings.fontSizeSp * 0.58f).sp,
+                fontSize = (settings.fontSizeSp * 0.56f).sp,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center
             )
@@ -384,80 +867,6 @@ private fun LyricCueItem(
                 ),
                 textAlign = TextAlign.Center
             )
-        }
-    }
-}
-
-@Composable
-private fun StatusPill(uiState: SubtitleUiState) {
-    val dotColor = when (uiState.engineState) {
-        EngineState.LOCKED -> Color(0xFF34D399)
-        EngineState.SWITCHING -> Color(0xFFFBBF24)
-        EngineState.SEARCHING -> Color(0xFF60A5FA)
-        EngineState.LOADING -> Color(0xFFA78BFA)
-        EngineState.LOST, EngineState.ERROR -> Color(0xFFF87171)
-    }
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(Color.White.copy(alpha = 0.10f))
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(9.dp)
-                .clip(CircleShape)
-                .background(dotColor)
-        )
-        Spacer(Modifier.width(8.dp))
-        if (uiState.activeDomainTag.isNotBlank()) {
-            Text(
-                text = "[${uiState.activeDomainTag}] ",
-                color = Color(0xFFFF85B3),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        Box(Modifier.size(7.dp).clip(CircleShape).background(if (uiState.audioSourceLabel == "PS5 串流") Color(0xFFA78BFA) else Color(0xFFFFB300)))
-        Spacer(Modifier.width(5.dp))
-        Text(uiState.audioSourceLabel, color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = uiState.statusMessage,
-            color = Color.White.copy(alpha = 0.88f),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium
-        )
-        if (uiState.isRunning) {
-            Spacer(Modifier.width(10.dp))
-            val normLevel = ((uiState.levelDb + 75f) / 60f).coerceIn(0f, 1f)
-            Box(
-                modifier = Modifier
-                    .width(36.dp)
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(Color.White.copy(alpha = 0.14f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(normLevel)
-                        .height(5.dp)
-                        .background(dotColor.copy(alpha = 0.85f))
-                )
-            }
-            if (uiState.matchMs > 0f) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (uiState.hardwareSummaryBadge.isNotBlank()) {
-                        "${uiState.hardwareSummaryBadge} · ${uiState.matchMs.toInt()}ms"
-                    } else {
-                        "${uiState.matchMs.toInt()}ms"
-                    },
-                    color = Color.White.copy(alpha = 0.45f),
-                    fontSize = 11.sp
-                )
-            }
         }
     }
 }
