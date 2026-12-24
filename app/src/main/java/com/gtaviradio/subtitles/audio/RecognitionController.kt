@@ -4,6 +4,9 @@ import android.content.Context
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import com.gtaviradio.subtitles.data.HudStore
+import com.gtaviradio.subtitles.data.PoliceHudReducer
+import com.gtaviradio.subtitles.data.PoliceHudSnapshot
 import com.gtaviradio.subtitles.data.ResourcePackInfo
 import com.gtaviradio.subtitles.data.SubtitleCue
 import com.gtaviradio.subtitles.data.SubtitleRepository
@@ -40,6 +43,15 @@ data class StreamingUiState(
     val status: String = "", val host: String = "", val psnAccountId: String = ""
 )
 
+/** 一条警用电台播报记录（各自按 timestampMs 独立倒计时过期）。 */
+data class PoliceFeedLine(
+    val key: String,
+    val speaker: String,
+    val zhText: String,
+    val srcText: String,
+    val timestampMs: Long
+)
+
 data class SubtitleUiState(
     val engineState: EngineState = EngineState.LOADING,
     val statusMessage: String = "正在初始化...",
@@ -61,7 +73,10 @@ data class SubtitleUiState(
     val isRunning: Boolean = false,
     val activeDomainTag: String = "",
     val hardwareSummaryBadge: String = "",
-    val audioSourceLabel: String = "麦克风"
+    val audioSourceLabel: String = "麦克风",
+    val policeHud: PoliceHudSnapshot? = null,
+    val hudPackReady: Boolean = false,
+    val policeFeed: List<PoliceFeedLine> = emptyList()
 )
 
 interface CaptureStreamInput {
@@ -76,6 +91,11 @@ class RecognitionController(
 ) {
     private val engine = NativeEngine()
     private val captureManager = AudioCaptureManager(context.applicationContext)
+    private val appContext = context.applicationContext
+    @Volatile private var hudStore: HudStore? = null
+    private val hudReducer = PoliceHudReducer(expireMs = 90_000L)
+    @Volatile private var lastHudSrcText: String = ""
+    @Volatile private var currentPoliceHud: PoliceHudSnapshot? = null
     private val _uiState = MutableStateFlow(SubtitleUiState())
     val uiState: StateFlow<SubtitleUiState> = _uiState.asStateFlow()
 
@@ -174,6 +194,7 @@ class RecognitionController(
     private var heldPoliceState: SubtitleUiState? = null
     private var heldPoliceUntilMs: Long = 0L
     private var heldPoliceKey: String = ""
+    private val policeFeedBuffer = ArrayList<PoliceFeedLine>(4)
 
     fun loadPacks(packs: List<ResourcePackInfo>) {
         val sig = packs.joinToString(",") { "${it.id}:${it.edition}:${it.conversationsFile != null}" }
@@ -187,6 +208,13 @@ class RecognitionController(
             heldPoliceState = null
             heldPoliceUntilMs = 0L
             heldPoliceKey = ""
+            policeFeedBuffer.clear()
+            if (hudStore == null) {
+                hudStore = HudStore.openIfAvailable(appContext)
+            }
+            hudReducer.clear()
+            lastHudSrcText = ""
+            currentPoliceHud = null
             if (packs.isEmpty()) {
                 _uiState.value = _uiState.value.copy(
                     engineState = EngineState.ERROR,
@@ -586,9 +614,59 @@ class RecognitionController(
             }
             val track = repo.getTrack(trackN)
             val cues = repo.getTrackCues(trackN)
-            val activeIdx = repo.findActiveCueIndex(cues, interpPos)
-            val cue = if (activeIdx >= 0 && interpPos < cues[activeIdx].endSec) cues[activeIdx] else null
+            val rawActiveIdx = repo.findActiveCueIndex(cues, interpPos)
+            // 警用播报片段通常很短，引擎锁定时 interpPos 常已逼近或刚越过 endSec；兜底取最近句避免漏显/一闪而过
+            val activeIdx = if (currentPackId == "police" && cues.isNotEmpty() && rawActiveIdx < 0) 0 else rawActiveIdx
+            val cue = when {
+                activeIdx >= 0 && interpPos < cues[activeIdx].endSec -> cues[activeIdx]
+                currentPackId == "police" && cues.isNotEmpty() -> cues.getOrNull(activeIdx) ?: cues.first()
+                else -> null
+            }
             val hasText = cue != null && (cue.zhText.isNotBlank() || cue.srcText.isNotBlank())
+            val holdMs = (settings.policeMinHoldSec * 1000L).toLong()
+            if (currentPackId == "police" && cue != null && hasText) {
+                if (cue.srcText.isNotBlank() && cue.srcText != lastHudSrcText) {
+                    lastHudSrcText = cue.srcText
+                    val store = hudStore
+                    if (store != null) {
+                        val effects = store.effectsFor(cue.srcText)
+                        if (effects.isNotEmpty()) {
+                            currentPoliceHud = hudReducer.apply(effects, nowMs)
+                        }
+                    }
+                }
+                if (holdMs > 0L) {
+                    val feedKey = "${trackN}_${activeIdx}_${cue.zhText}_${cue.srcText}"
+                    val existingIdx = policeFeedBuffer.indexOfFirst { it.key == feedKey }
+                    if (existingIdx == 0) {
+                        policeFeedBuffer[0] = policeFeedBuffer[0].copy(timestampMs = nowMs)
+                    } else {
+                        if (existingIdx > 0) policeFeedBuffer.removeAt(existingIdx)
+                        policeFeedBuffer.add(
+                            0,
+                            PoliceFeedLine(
+                                key = feedKey,
+                                speaker = cue.speaker,
+                                zhText = cue.zhText,
+                                srcText = cue.srcText,
+                                timestampMs = nowMs
+                            )
+                        )
+                        while (policeFeedBuffer.size > 3) {
+                            policeFeedBuffer.removeAt(policeFeedBuffer.lastIndex)
+                        }
+                    }
+                }
+            }
+            if (holdMs > 0L) {
+                policeFeedBuffer.removeAll { nowMs - it.timestampMs > holdMs }
+            } else {
+                policeFeedBuffer.clear()
+            }
+            val currentFeed = policeFeedBuffer.toList()
+            if (currentPoliceHud != null) {
+                currentPoliceHud = hudReducer.currentSnapshot(nowMs)
+            }
             val station = when {
                 track == null -> ""
                 track.stationZh.isNotEmpty() && track.stationEn.isNotEmpty() ->
@@ -619,7 +697,10 @@ class RecognitionController(
                 isRunning = true,
                 activeDomainTag = domainTag,
                 hardwareSummaryBadge = hwBadge,
-                audioSourceLabel = audioSourceLabel
+                audioSourceLabel = audioSourceLabel,
+                policeHud = currentPoliceHud,
+                hudPackReady = hudStore != null,
+                policeFeed = currentFeed
             )
 
             if (currentPackId == "police" && hasText && settings.policeMinHoldSec > 0f) {
@@ -630,38 +711,41 @@ class RecognitionController(
                 }
                 heldPoliceState = liveState
                 _uiState.value = liveState
-            } else if (domain == 1 && hasText) {
-                // Another foreground speech line (e.g. NPC or different police clip) overrides hold immediately
-                heldPoliceState = null
-                heldPoliceUntilMs = 0L
-                heldPoliceKey = ""
-                _uiState.value = liveState
-            } else if (settings.policeMinHoldSec > 0f && heldPoliceState != null && nowMs < heldPoliceUntilMs) {
-                // Keep showing the held police subtitle briefly while coasting/transitioning
+            } else if (settings.policeMinHoldSec > 0f && heldPoliceState != null && nowMs < heldPoliceUntilMs && currentPackId == "police") {
                 _uiState.value = heldPoliceState!!.copy(
                     levelDb = levelDb,
                     matchMs = matchMs,
                     hardwareSummaryBadge = hwBadge,
                     audioSourceLabel = audioSourceLabel,
-                    isRunning = true
+                    isRunning = true,
+                    policeHud = currentPoliceHud,
+                    hudPackReady = hudStore != null,
+                    policeFeed = currentFeed
                 )
+            } else if (domain == 1 && hasText) {
+                heldPoliceState = null
+                heldPoliceUntilMs = 0L
+                heldPoliceKey = ""
+                _uiState.value = liveState
             } else {
                 heldPoliceState = null
                 heldPoliceUntilMs = 0L
                 _uiState.value = liveState
             }
-        } else if (settings.policeMinHoldSec > 0f && heldPoliceState != null && nowMs < heldPoliceUntilMs) {
-            _uiState.value = heldPoliceState!!.copy(
-                levelDb = levelDb,
-                matchMs = matchMs,
-                hardwareSummaryBadge = hwBadge,
-                audioSourceLabel = audioSourceLabel,
-                isRunning = true
-            )
         } else {
+            val holdMs = (settings.policeMinHoldSec * 1000L).toLong()
+            if (holdMs > 0L) {
+                policeFeedBuffer.removeAll { nowMs - it.timestampMs > holdMs }
+            } else {
+                policeFeedBuffer.clear()
+            }
+            val currentFeed = policeFeedBuffer.toList()
             heldPoliceState = null
             heldPoliceUntilMs = 0L
             heldPoliceKey = ""
+            if (currentPoliceHud != null) {
+                currentPoliceHud = hudReducer.currentSnapshot(nowMs)
+            }
             _uiState.value = SubtitleUiState(
                 engineState = st,
                 statusMessage = st.label,
@@ -683,7 +767,10 @@ class RecognitionController(
                 isRunning = true,
                 activeDomainTag = "",
                 hardwareSummaryBadge = hwBadge,
-                audioSourceLabel = audioSourceLabel
+                audioSourceLabel = audioSourceLabel,
+                policeHud = currentPoliceHud,
+                hudPackReady = hudStore != null,
+                policeFeed = currentFeed
             )
         }
     }
@@ -982,6 +1069,7 @@ class RecognitionController(
         heldPoliceState = null
         heldPoliceUntilMs = 0L
         heldPoliceKey = ""
+        policeFeedBuffer.clear()
         captureManager.stop()
         captureInput?.stop()
         captureThread?.interrupt()
@@ -1039,5 +1127,11 @@ class RecognitionController(
         npcConversationsPath = null
         loadedPacks = emptyList()
         loadedSignature = ""
+        hudReducer.clear()
+        lastHudSrcText = ""
+        currentPoliceHud = null
+        policeFeedBuffer.clear()
+        hudStore?.close()
+        hudStore = null
     }
 }

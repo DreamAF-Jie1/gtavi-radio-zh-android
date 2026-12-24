@@ -143,6 +143,9 @@ val checkExternalPacks by tasks.registering {
     }
 }
 
+val skipPackCheck = (project.findProperty("skipPackCheck") as? String)?.toBoolean() == true
 tasks.named("preBuild") {
-    dependsOn(checkExternalPacks)
+    if (!skipPackCheck) {
+        dependsOn(checkExternalPacks)
+    }
 }

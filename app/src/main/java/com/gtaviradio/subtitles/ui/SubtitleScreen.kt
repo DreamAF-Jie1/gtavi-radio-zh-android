@@ -80,9 +80,12 @@ fun SubtitleScreen(
         hudVisible = false
     }
 
+    val showPoliceFeed = settings.policeMinHoldSec > 0.1f && uiState.policeFeed.isNotEmpty()
+    val showMainList = uiState.cues.isNotEmpty() && !(showPoliceFeed && uiState.packId == "police")
+
     var centerStatusVisible by remember { mutableStateOf(true) }
-    LaunchedEffect(uiState.engineState, uiState.statusMessage, interactionTick, uiState.cues.isEmpty()) {
-        if (uiState.cues.isEmpty()) {
+    LaunchedEffect(uiState.engineState, uiState.statusMessage, interactionTick, showMainList, showPoliceFeed) {
+        if (!showMainList && !showPoliceFeed) {
             centerStatusVisible = true
             if (uiState.engineState != EngineState.LOADING && uiState.engineState != EngineState.ERROR) {
                 delay(3500L)
@@ -174,7 +177,7 @@ fun SubtitleScreen(
                     Text("授予麦克风权限", color = Color.White)
                 }
             }
-        } else if (uiState.cues.isNotEmpty()) {
+        } else if (showMainList) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -199,7 +202,7 @@ fun SubtitleScreen(
                     )
                 }
             }
-        } else {
+        } else if (!showPoliceFeed) {
             // Subtle centered status when searching / lost; auto-fades to pure OLED black after 3.5s
             AnimatedVisibility(
                 visible = centerStatusVisible,
@@ -214,6 +217,38 @@ fun SubtitleScreen(
                 )
             }
         }
+
+        // 警用电台最近 3 条滚动播报（无电台/NPC 时居中大字；有电台/NPC 时左上避让显示；宽屏自动避开右上警情状态卡）
+        if (hasMicPermission && showPoliceFeed) {
+            val isWideScreen = maxWidth >= 700.dp
+            val hudRightReserve = if (isWideScreen && settings.showPoliceHudCard && uiState.policeHud != null) 384.dp else 24.dp
+            PoliceFeedOverlay(
+                lines = uiState.policeFeed,
+                settings = settings,
+                compactCorner = showMainList,
+                modifier = if (showMainList) {
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 72.dp, start = 24.dp, end = hudRightReserve)
+                } else {
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(
+                            start = if (isWideScreen) 24.dp else 0.dp,
+                            end = if (isWideScreen && settings.showPoliceHudCard && uiState.policeHud != null) 384.dp else 0.dp
+                        )
+                }
+            )
+        }
+
+        // 采集卡同款实时警情状态卡（横屏平板默认右上角，避开顶部胶囊与居中大字幕）
+        PoliceHudCard(
+            snapshot = uiState.policeHud,
+            visible = settings.showPoliceHudCard && hasMicPermission,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 72.dp, end = 24.dp)
+        )
 
         // Auto-fading HUD (status pill + settings button)
         AnimatedVisibility(

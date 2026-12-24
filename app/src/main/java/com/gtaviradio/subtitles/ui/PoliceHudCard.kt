@@ -1,0 +1,360 @@
+package com.gtaviradio.subtitles.ui
+
+import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Checkroom
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.gtaviradio.subtitles.data.PoliceHudSnapshot
+import kotlinx.coroutines.delay
+
+/**
+ * 1:1 复刻 Veyra 采集卡版「实时警情状态卡 HUD」：
+ *   - 底板：#05080A 半透明深色圆角卡片
+ *   - 边框：常规 28% 白细边，警戒/武器威胁时柔和红边 (#ED2939)
+ *   - 顶部：[眼睛图标] 主标题（如「末次：报告目视」）  相对时间（如「1分钟前」）
+ *   - 位置：[定位图标] 最后位置                        地点
+ *   - 外观：[衣物图标] 警方掌握的外观                  [可能携带武器] 边框徽章
+ *   - 分栏：左栏（嫌犯特征） | 竖线 | 右栏（未归属衣物）
+ *   - 附加：载具 / 部署点 / 支援单位（有数据时自动显示）
+ */
+@Composable
+fun PoliceHudCard(
+    snapshot: PoliceHudSnapshot?,
+    visible: Boolean,
+    modifier: Modifier = Modifier
+) {
+    var nowMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(snapshot?.updatedAtElapsedMs, visible) {
+        if (visible && snapshot != null) {
+            while (true) {
+                nowMs = SystemClock.elapsedRealtime()
+                delay(5_000L)
+            }
+        }
+    }
+
+    AnimatedVisibility(
+        visible = visible && snapshot != null && snapshot.hasContent,
+        enter = fadeIn(tween(260)),
+        exit = fadeOut(tween(520)),
+        modifier = modifier
+    ) {
+        val snap = snapshot ?: return@AnimatedVisibility
+        val isLost = snap.visualState == "lost" || snap.visualState == "visual_lost"
+        val plateBg = Color(0xCC05080A)
+        val dividerColor = Color.White.copy(alpha = 0.14f)
+        val strokeColor = when {
+            snap.isAlert -> Color(0xFFED2939).copy(alpha = 0.52f)
+            isLost -> Color(0xFF999999).copy(alpha = 0.45f)
+            else -> Color.White.copy(alpha = 0.30f)
+        }
+        val secondaryInk = Color(0xFFC4C4C4)
+        val mutedInk = Color(0xFFB5B9C0)
+        val clothingHighlight = Color(0xFFD9CFAE)
+
+        val ageText = formatRelativeAge(nowMs - snap.updatedAtElapsedMs)
+
+        Column(
+            modifier = Modifier
+                .widthIn(min = 268.dp, max = 368.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(plateBg)
+                .border(1.dp, strokeColor, RoundedCornerShape(14.dp))
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            // 顶部行：眼睛图标 + 主标题 + 更新时间
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (isLost) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    contentDescription = null,
+                    tint = if (isLost) Color(0xFF999999) else Color.White.copy(alpha = 0.90f),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = snap.headline,
+                    color = if (isLost) Color(0xFFD0D0D0) else Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = ageText,
+                    color = mutedInk,
+                    fontSize = 12.sp,
+                    maxLines = 1
+                )
+            }
+
+            // 细分隔线
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(dividerColor)
+            )
+
+            // 位置行：最后位置 + 定位图标 + 地点
+            if (snap.location.isNotEmpty()) {
+                Spacer(Modifier.height(9.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "最后位置",
+                        color = mutedInk,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Outlined.LocationOn,
+                        contentDescription = null,
+                        tint = mutedInk,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = snap.location,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // 外观标题 + 武器威胁框选徽章
+            val showAppearanceHeader = snap.appearanceParts.isNotEmpty() ||
+                snap.rightColumnClothing.isNotEmpty() ||
+                snap.threatLabel.isNotEmpty() ||
+                snap.suspectsLabel.isNotEmpty() ||
+                snap.names.isNotEmpty()
+
+            if (showAppearanceHeader) {
+                Spacer(Modifier.height(9.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Checkroom,
+                        contentDescription = null,
+                        tint = secondaryInk,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "警方掌握的外观",
+                        color = secondaryInk,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (snap.threatLabel.isNotEmpty()) {
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0x66771818))
+                                .border(1.dp, Color(0xFFED2939).copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = snap.threatLabel,
+                                color = Color.White.copy(alpha = 0.95f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 左右两栏：嫌犯外观特征 | 竖线 | 未归属衣物
+            val hasLeft = snap.suspectBody.isNotEmpty() || snap.names.isNotEmpty() || snap.suspectsLabel.isNotEmpty()
+            val hasRight = snap.rightColumnClothing.isNotEmpty()
+            if (hasLeft || hasRight) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    if (hasLeft) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = if (hasRight) 10.dp else 0.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = snap.suspectTitle,
+                                color = mutedInk,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = snap.suspectBody.ifEmpty { "特征待确认" },
+                                color = Color.White.copy(alpha = 0.94f),
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 18.sp
+                            )
+                        }
+                    }
+
+                    if (hasLeft && hasRight) {
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(dividerColor)
+                        )
+                    }
+
+                    if (hasRight) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = if (hasLeft) 10.dp else 0.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "未归属",
+                                color = mutedInk,
+                                fontSize = 12.sp,
+                                maxLines = 1
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            snap.rightColumnClothing.take(3).forEachIndexed { idx, item ->
+                                Text(
+                                    text = item,
+                                    color = if (idx == 0) clothingHighlight else Color.White.copy(alpha = 0.92f),
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 附加行：载具 / 部署点 / 支援单位（按需展示）
+            val extras = buildList {
+                if (snap.vehicle.isNotEmpty()) add("载具" to snap.vehicle)
+                if (snap.destination.isNotEmpty()) add("部署点" to snap.destination)
+                if (snap.units.isNotEmpty()) {
+                    val unitText = snap.units.joinToString(" / ") {
+                        if (it.stage.isNotEmpty()) "${it.unit} ${it.stage}" else it.unit
+                    }
+                    add("支援" to unitText)
+                }
+            }
+            if (extras.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(dividerColor)
+                )
+                Spacer(Modifier.height(6.dp))
+                extras.forEach { (k, v) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 1.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = k,
+                            color = mutedInk,
+                            fontSize = 12.sp,
+                            modifier = Modifier.width(48.dp)
+                        )
+                        Text(
+                            text = v,
+                            color = secondaryInk,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatRelativeAge(elapsedMs: Long): String {
+    val sec = (elapsedMs / 1000L).coerceAtLeast(0L)
+    return when {
+        sec < 10L -> "刚刚"
+        sec < 60L -> "${sec}秒前"
+        else -> "${sec / 60L}分钟前"
+    }
+}

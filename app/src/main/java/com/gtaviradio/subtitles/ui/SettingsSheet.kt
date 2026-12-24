@@ -214,10 +214,10 @@ fun SettingsSheet(
             // Police minimum dwell time
             SliderRow(
                 label = "警用字幕最短停留时长",
-                valueText = if (settings.policeMinHoldSec <= 0.1f) "关闭" else "${String.format("%.1f", settings.policeMinHoldSec)} 秒",
+                valueText = if (settings.policeMinHoldSec <= 0.1f) "关闭" else "${settings.policeMinHoldSec.roundToInt()} 秒",
                 value = settings.policeMinHoldSec,
-                range = 0f..8f,
-                onChange = { v -> onUpdate { it.copy(policeMinHoldSec = (v * 2f).roundToInt() / 2f) } }
+                range = 0f..30f,
+                onChange = { v -> onUpdate { it.copy(policeMinHoldSec = v.roundToInt().toFloat()) } }
             )
 
             // Sensitivity & Multi-mic Policy
@@ -277,6 +277,11 @@ fun SettingsSheet(
                 label = "显示顶部电台状态栏",
                 checked = settings.showStatusPill,
                 onCheckedChange = { c -> onUpdate { it.copy(showStatusPill = c) } }
+            )
+            ToggleRow(
+                label = "显示警情状态卡 HUD（采集卡同款）",
+                checked = settings.showPoliceHudCard,
+                onCheckedChange = { c -> onUpdate { it.copy(showPoliceHudCard = c) } }
             )
 
             if (packs.isNotEmpty()) {

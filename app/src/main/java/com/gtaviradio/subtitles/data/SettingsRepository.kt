@@ -50,8 +50,9 @@ data class SubtitleSettings(
     val enablePolice: Boolean = false,
     val sensitivityLevel: SensitivityLevel = SensitivityLevel.EXTREME,
     val micPolicy: MicPolicyOption = MicPolicyOption.AUTO_ADAPTIVE,
-    val policeMinHoldSec: Float = 4.0f,
+    val policeMinHoldSec: Float = 10.0f,
     val enableTypeColors: Boolean = true,
+    val showPoliceHudCard: Boolean = true,
     val lanSubtitleAddress: String? = null,
     val lanWebServerEnabled: Boolean = false
 )
@@ -77,6 +78,7 @@ class SettingsRepository(private val context: Context) {
         val MIC_POLICY = stringPreferencesKey("mic_policy")
         val POLICE_MIN_HOLD_SEC = floatPreferencesKey("police_min_hold_sec")
         val ENABLE_TYPE_COLORS = booleanPreferencesKey("enable_type_colors")
+        val SHOW_POLICE_HUD_CARD = booleanPreferencesKey("show_police_hud_card")
         val LAN_SUBTITLE_ADDRESS = stringPreferencesKey("lan_subtitle_address")
         val LAN_WEB_SERVER_ENABLED = booleanPreferencesKey("lan_web_server_enabled")
     }
@@ -108,8 +110,9 @@ class SettingsRepository(private val context: Context) {
             enablePolice = p[Keys.ENABLE_POLICE] ?: false,
             sensitivityLevel = sens,
             micPolicy = micPol,
-            policeMinHoldSec = p[Keys.POLICE_MIN_HOLD_SEC] ?: 4.0f,
+            policeMinHoldSec = p[Keys.POLICE_MIN_HOLD_SEC] ?: 10.0f,
             enableTypeColors = p[Keys.ENABLE_TYPE_COLORS] ?: true,
+            showPoliceHudCard = p[Keys.SHOW_POLICE_HUD_CARD] ?: true,
             lanSubtitleAddress = p[Keys.LAN_SUBTITLE_ADDRESS],
             lanWebServerEnabled = p[Keys.LAN_WEB_SERVER_ENABLED] ?: false
         )
@@ -141,8 +144,9 @@ class SettingsRepository(private val context: Context) {
                 micPolicy = runCatching {
                     MicPolicyOption.valueOf(p[Keys.MIC_POLICY] ?: MicPolicyOption.AUTO_ADAPTIVE.name)
                 }.getOrDefault(MicPolicyOption.AUTO_ADAPTIVE),
-                policeMinHoldSec = p[Keys.POLICE_MIN_HOLD_SEC] ?: 4.0f,
+                policeMinHoldSec = p[Keys.POLICE_MIN_HOLD_SEC] ?: 10.0f,
                 enableTypeColors = p[Keys.ENABLE_TYPE_COLORS] ?: true,
+                showPoliceHudCard = p[Keys.SHOW_POLICE_HUD_CARD] ?: true,
                 lanSubtitleAddress = p[Keys.LAN_SUBTITLE_ADDRESS],
                 lanWebServerEnabled = p[Keys.LAN_WEB_SERVER_ENABLED] ?: false
             )
@@ -166,6 +170,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.MIC_POLICY] = next.micPolicy.name
             p[Keys.POLICE_MIN_HOLD_SEC] = next.policeMinHoldSec
             p[Keys.ENABLE_TYPE_COLORS] = next.enableTypeColors
+            p[Keys.SHOW_POLICE_HUD_CARD] = next.showPoliceHudCard
             val lanAddress = next.lanSubtitleAddress
             if (lanAddress == null) p.remove(Keys.LAN_SUBTITLE_ADDRESS)
             else p[Keys.LAN_SUBTITLE_ADDRESS] = lanAddress
