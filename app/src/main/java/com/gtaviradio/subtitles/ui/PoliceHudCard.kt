@@ -93,6 +93,25 @@ fun PoliceHudCard(
         val clothingHighlight = Color(0xFFD9CFAE)
 
         val ageText = formatRelativeAge(nowMs - snap.updatedAtElapsedMs)
+        val showAppearanceHeader = snap.appearanceParts.isNotEmpty() ||
+            snap.rightColumnClothing.isNotEmpty() ||
+            snap.threatLabel.isNotEmpty() ||
+            snap.suspectsLabel.isNotEmpty() ||
+            snap.names.isNotEmpty()
+        val hasLeft = snap.suspectBody.isNotEmpty() || snap.names.isNotEmpty() || snap.suspectsLabel.isNotEmpty()
+        val hasRight = snap.rightColumnClothing.isNotEmpty()
+        val extras = buildList {
+            if (snap.vehicle.isNotEmpty()) add("载具" to snap.vehicle)
+            if (snap.destination.isNotEmpty()) add("部署点" to snap.destination)
+            if (snap.units.isNotEmpty()) {
+                val unitText = snap.units.joinToString(" / ") {
+                    if (it.stage.isNotEmpty()) "${it.unit} ${it.stage}" else it.unit
+                }
+                add("支援" to unitText)
+            }
+        }
+        val hasMainSection = snap.location.isNotEmpty() || showAppearanceHeader || hasLeft || hasRight
+        val hasBodyContent = hasMainSection || extras.isNotEmpty() || snap.bannerAlert.isNotEmpty()
 
         Column(
             modifier = Modifier
@@ -133,14 +152,16 @@ fun PoliceHudCard(
                 )
             }
 
-            // 细分隔线
-            Spacer(Modifier.height(8.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(dividerColor)
-            )
+            // 细分隔线（仅下方有任意内容时才显示）
+            if (hasBodyContent) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(dividerColor)
+                )
+            }
 
             // 位置行：定位图标 + 最后位置 + 地点（与上下眼睛/衣物图标左对齐成一线）
             if (snap.location.isNotEmpty()) {
@@ -176,12 +197,6 @@ fun PoliceHudCard(
             }
 
             // 外观标题 + 武器威胁框选徽章
-            val showAppearanceHeader = snap.appearanceParts.isNotEmpty() ||
-                snap.rightColumnClothing.isNotEmpty() ||
-                snap.threatLabel.isNotEmpty() ||
-                snap.suspectsLabel.isNotEmpty() ||
-                snap.names.isNotEmpty()
-
             if (showAppearanceHeader) {
                 Spacer(Modifier.height(9.dp))
                 Row(
@@ -225,8 +240,6 @@ fun PoliceHudCard(
             }
 
             // 左右两栏：嫌犯外观特征 | 竖线 | 未归属衣物
-            val hasLeft = snap.suspectBody.isNotEmpty() || snap.names.isNotEmpty() || snap.suspectsLabel.isNotEmpty()
-            val hasRight = snap.rightColumnClothing.isNotEmpty()
             if (hasLeft || hasRight) {
                 Spacer(Modifier.height(10.dp))
                 Row(
@@ -304,24 +317,16 @@ fun PoliceHudCard(
             }
 
             // 附加行：载具 / 部署点 / 支援单位（按需展示）
-            val extras = buildList {
-                if (snap.vehicle.isNotEmpty()) add("载具" to snap.vehicle)
-                if (snap.destination.isNotEmpty()) add("部署点" to snap.destination)
-                if (snap.units.isNotEmpty()) {
-                    val unitText = snap.units.joinToString(" / ") {
-                        if (it.stage.isNotEmpty()) "${it.unit} ${it.stage}" else it.unit
-                    }
-                    add("支援" to unitText)
-                }
-            }
             if (extras.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(dividerColor)
-                )
+                if (hasMainSection) {
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(dividerColor)
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 extras.forEach { (k, v) ->
                     Row(

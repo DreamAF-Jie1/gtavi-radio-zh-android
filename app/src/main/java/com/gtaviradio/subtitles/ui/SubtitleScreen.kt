@@ -241,13 +241,13 @@ fun SubtitleScreen(
                     .padding(horizontal = 24.dp, vertical = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(24.dp)
             ) {
-                // 左侧视觉列（默认左上贴边警情状态卡 + 下方高清台标/警徽）
+                // 左侧视觉列（默认左上贴边警情状态卡 + 剩余区域垂直居中高清台标/警徽）
                 if (showLeftPanel || (hudOnLeft && hasPoliceHud)) {
                     Column(
                         modifier = Modifier
                             .width(340.dp)
                             .fillMaxHeight(),
-                        verticalArrangement = if (hudOnLeft && hasPoliceHud) Arrangement.Top else Arrangement.Center,
+                        verticalArrangement = Arrangement.Top,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         if (hudOnLeft && hasPoliceHud) {
@@ -259,11 +259,18 @@ fun SubtitleScreen(
                             Spacer(Modifier.height(20.dp))
                         }
                         if (!settings.pureBlackMode && stationVisual != null) {
-                            StationBadgePanel(
-                                visual = stationVisual,
-                                packId = effectivePackId,
-                                compact = hudOnLeft && hasPoliceHud
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                StationBadgePanel(
+                                    visual = stationVisual,
+                                    packId = effectivePackId,
+                                    compact = hudOnLeft && hasPoliceHud
+                                )
+                            }
                         }
                     }
                 }

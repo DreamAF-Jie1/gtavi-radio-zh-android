@@ -31,7 +31,7 @@ public:
     static SignalStats analyze_signal(const float* pcm, size_t count);
 
     /**
-     * Apply soft pre-gain (up to +15.5 dB when raw_db < -20 dBFS) and smooth tanh peak compression.
+     * Apply bidirectional soft pre-gain toward -20 dBFS (0.05x to 6.0x) and smooth tanh peak compression.
      * Safe when `in == out`. Returns applied gain in dB.
      */
     static double apply_soft_pre_agc(const float* in, float* out, size_t count, double raw_db);

@@ -12,8 +12,8 @@ android {
         applicationId = "com.gtaviradio.subtitles"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.4.1-hud"
+        versionCode = 9
+        versionName = "1.4.2-hud"
 
         externalNativeBuild {
             cmake {

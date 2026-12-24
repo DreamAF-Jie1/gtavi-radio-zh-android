@@ -107,9 +107,9 @@ SpectralDenoiser::SignalStats SpectralDenoiser::analyze_signal(const float* pcm,
 
 double SpectralDenoiser::apply_soft_pre_agc(const float* in, float* out, size_t count, double raw_db) {
     if (!in || !out || count == 0) return 0.0;
-    // Target nominal RMS ~ -20 dBFS (0.10). Only boost quiet captures (up to +15.5 dB = 6.0x).
+    // Target nominal RMS ~ -20 dBFS (0.10). Bidirectional: attenuate loud inputs down to 0.05x (-26 dB) and boost quiet captures up to 6.0x (+15.5 dB).
     const double cur_rms = std::pow(10.0, raw_db / 20.0);
-    const double gain = std::clamp(0.10 / std::max(cur_rms, 1e-4), 1.0, 6.0);
+    const double gain = std::clamp(0.10 / std::max(cur_rms, 1e-4), 0.05, 6.0);
     const float gf = static_cast<float>(gain);
 
     if (std::abs(gf - 1.0f) < 1e-3f) {

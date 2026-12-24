@@ -494,7 +494,7 @@ StepSnapshot RecognitionSession::step(double now_sec) {
         pol_cfg.nomin_min_votes = 5u;
         pol_cfg.nomin_fresh_sec = extreme ? 0.90 : 0.75;
         pol_cfg.nomin_max_candidates = extreme ? 8u : 6u;
-        pol_cfg.num_phases = (throttle_level_ >= 1) ? 2 : eff_cfg.num_phases;
+        pol_cfg.num_phases = (throttle_level_ >= 2) ? 2 : eff_cfg.num_phases;
         police_matcher_.set_config(pol_cfg);
 
         // Slice helper for latest 2.35s tail of view v

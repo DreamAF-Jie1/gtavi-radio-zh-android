@@ -560,7 +560,7 @@ private fun SettingsTabBody(
                     Text(lvlLabel, color = lvlColor, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
                 ToggleRow(
-                    label = "自动压限稳幅（高于 -10 dB 自动往下压至 -16 dB）",
+                    label = "自动压限稳幅（高于 -14 dB 自动往下压至 -20 dB）",
                     checked = settings.autoLevelLimiter,
                     onCheckedChange = { c -> onUpdate { it.copy(autoLevelLimiter = c) } }
                 )
@@ -576,11 +576,11 @@ private fun SettingsTabBody(
                     label = "手动输入衰减 (Input Pad)",
                     valueText = "${settings.inputAttenuationDb.roundToInt()} dB",
                     value = settings.inputAttenuationDb,
-                    range = -36f..0f,
+                    range = -48f..0f,
                     onChange = { v -> onUpdate { it.copy(inputAttenuationDb = v.roundToInt().toFloat()) } }
                 )
                 Text(
-                    text = "注：可从软件数字域最高下压 -36 dB（叠加自动压限最高 -46 dB）；若前端模拟输出已在进 USB 声卡前被硬件 ADC 削平，建议在线上串一个无源 3.5mm 音量旋钮。",
+                    text = "注：可从软件数字域最高下压 -48 dB（叠加自动压限总衰减可达 -54 dB，即 0.002x）；若前端模拟输出已在进 USB 声卡前被硬件 ADC 削平，建议在线上串一个无源 3.5mm 音量旋钮。",
                     color = Color.White.copy(alpha = 0.54f),
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp

@@ -339,10 +339,10 @@ class RecognitionController(
 
     private fun effectiveMicGain(settings: SubtitleSettings): Double {
         val baseGain = if (isExternalWiredInput) minOf(settings.micGain.toDouble(), 1.0) else settings.micGain.toDouble()
-        val manualAttenDb = settings.inputAttenuationDb.toDouble().coerceIn(-36.0, 0.0)
+        val manualAttenDb = settings.inputAttenuationDb.toDouble().coerceIn(-48.0, 0.0)
         val autoAttenDb = if (settings.autoLevelLimiter) autoLimiterDb.toDouble().coerceIn(-30.0, 0.0) else 0.0
         val attenScale = Math.pow(10.0, (manualAttenDb + autoAttenDb) / 20.0)
-        return (baseGain * attenScale).coerceIn(0.005, 10.0)
+        return (baseGain * attenScale).coerceIn(0.002, 10.0)
     }
 
     private fun updateAutoLimiter(levelDb: Float) {
@@ -359,11 +359,11 @@ class RecognitionController(
         }
         val prev = autoLimiterDb
         val next = when {
-            // 接近或超过 -10 dBFS 时快速往下压 dB，锁在 -16 dBFS 甜点区附近
-            levelDb > -4f -> (prev - 3.5f).coerceAtLeast(-30f)
-            levelDb > -10f -> (prev - 1.5f).coerceAtLeast(-30f)
-            // 电平明显低于 -24 dBFS 且有声音时缓慢释放压限，避免抽搐
-            levelDb in -58f..-24f && prev < 0f -> (prev + 0.5f).coerceAtMost(0f)
+            // 接近或超过 -14 dBFS 时平滑往下压 dB，锁在 -20 dBFS 黄金基准点附近
+            levelDb > -8f -> (prev - 3.5f).coerceAtLeast(-30f)
+            levelDb > -14f -> (prev - 1.5f).coerceAtLeast(-30f)
+            // 电平明显低于 -26 dBFS 且有声音时缓慢释放压限，避免抽搐
+            levelDb in -58f..-26f && prev < 0f -> (prev + 0.5f).coerceAtMost(0f)
             else -> prev
         }
         if (kotlin.math.abs(next - prev) >= 0.4f) {

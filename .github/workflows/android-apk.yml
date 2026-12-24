@@ -85,6 +85,6 @@ jobs:
       - name: Upload Full APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GTA6RadioSubs-android-v1.4.1-hud-tablet-full
+          name: GTA6RadioSubs-android-v1.4.2-hud-tablet-full
           path: app/build/outputs/apk/phone/release/app-phone-release.apk
           retention-days: 14
