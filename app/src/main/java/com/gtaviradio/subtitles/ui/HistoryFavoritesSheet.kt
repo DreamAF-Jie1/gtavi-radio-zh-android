@@ -24,10 +24,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MusicNote
@@ -166,7 +166,7 @@ fun HistoryFavoritesSheet(
                         onClick = { selectedTab = 0 }
                     )
                     TabPill(
-                        icon = Icons.Outlined.Favorite,
+                        icon = Icons.Filled.Favorite,
                         label = "歌单收藏 (${favorites.size})",
                         active = selectedTab == 1,
                         modifier = Modifier.weight(1f),
@@ -319,7 +319,7 @@ fun HistoryFavoritesSheet(
                                         Spacer(Modifier.width(6.dp))
                                         if (rec.packId == "music" || rec.packId == "radio") {
                                             Icon(
-                                                imageVector = if (isFav) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                                                imageVector = if (isFav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                                 contentDescription = "收藏曲目",
                                                 tint = if (isFav) Color(0xFFFF4D8D) else Color.White.copy(alpha = 0.55f),
                                                 modifier = Modifier

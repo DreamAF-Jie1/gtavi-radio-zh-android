@@ -73,7 +73,13 @@ jobs:
 
       - name: Build Full Phone Release APK
         run: |
-          gradle assemblePhoneRelease --no-daemon
+          set -o pipefail
+          gradle assemblePhoneRelease --no-daemon 2>&1 | tee build_gradle.log || {
+            grep -E "^(e: |FAILURE:|> Task :app:|\* What went wrong|.*error:)" build_gradle.log | tail -n 30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }
 
       - name: Verify APK contents & fixed signature
         run: |

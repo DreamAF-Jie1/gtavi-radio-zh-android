@@ -193,12 +193,12 @@ class AudioCaptureBuffer(seconds: Int = 10) {
         header.put("WAVE".toByteArray(Charsets.US_ASCII))
         header.put("fmt ".toByteArray(Charsets.US_ASCII))
         header.putInt(16) // PCM fmt chunk size
-        header.putShort(1) // PCM format
-        header.putShort(1) // mono
+        header.putShort(1.toShort()) // PCM format
+        header.putShort(1.toShort()) // mono
         header.putInt(sampleRate)
         header.putInt(sampleRate * 2) // byteRate
-        header.putShort(2) // blockAlign
-        header.putShort(16) // bitsPerSample
+        header.putShort(2.toShort()) // blockAlign
+        header.putShort(16.toShort()) // bitsPerSample
         header.put("data".toByteArray(Charsets.US_ASCII))
         header.putInt(dataBytes)
 

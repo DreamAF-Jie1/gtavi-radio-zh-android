@@ -35,7 +35,7 @@ class ListeningForegroundService : Service() {
         val status = intent?.getStringExtra(EXTRA_STATUS)?.ifBlank { "正在后台实时监听游戏音频" }
             ?: "正在后台实时监听游戏音频"
         val notif = buildNotification(status)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching {
                 startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             }.onFailure {

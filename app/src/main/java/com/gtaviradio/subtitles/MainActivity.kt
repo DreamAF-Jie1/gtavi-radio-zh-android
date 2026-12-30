@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            suspend fun reloadPacksAfterHotUpdate() {
+            val reloadPacksAfterHotUpdate: suspend () -> Unit = {
                 val latestPacks = withContext(Dispatchers.IO) {
                     controller.reloadHudStore()
                     packManager.listInstalledPacks()
@@ -144,35 +144,36 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            fun startNoiseCalibration() {
-                if (isCalibratingNoise) return
-                scope.launch {
-                    isCalibratingNoise = true
-                    Toast.makeText(this@MainActivity, "请保持游戏静音，正在采样底噪 3 秒…", Toast.LENGTH_SHORT).show()
-                    val samples = ArrayList<Float>(30)
-                    repeat(30) {
-                        val db = controller.sampleCurrentLevelDb()
-                        if (db > -99f) samples.add(db)
-                        delay(100L)
-                    }
-                    isCalibratingNoise = false
-                    if (samples.isEmpty()) {
-                        Toast.makeText(this@MainActivity, "未采集到有效底噪电平", Toast.LENGTH_SHORT).show()
-                    } else {
-                        samples.sort()
-                        val p75 = samples[(samples.size * 3 / 4).coerceAtMost(samples.lastIndex)]
-                        val target = (p75 + 6f).roundToInt().toFloat().coerceIn(-82f, -38f)
-                        settingsRepo.update { it.copy(silenceDb = target) }
-                        Toast.makeText(
-                            this@MainActivity,
-                            "底噪约 ${p75.roundToInt()} dBFS，已自动设定静音门限为 ${target.roundToInt()} dBFS",
-                            Toast.LENGTH_LONG
-                        ).show()
+            val startNoiseCalibration: () -> Unit = {
+                if (!isCalibratingNoise) {
+                    scope.launch {
+                        isCalibratingNoise = true
+                        Toast.makeText(this@MainActivity, "请保持游戏静音，正在采样底噪 3 秒…", Toast.LENGTH_SHORT).show()
+                        val samples = ArrayList<Float>(30)
+                        repeat(30) {
+                            val db = controller.sampleCurrentLevelDb()
+                            if (db > -99f) samples.add(db)
+                            delay(100L)
+                        }
+                        isCalibratingNoise = false
+                        if (samples.isEmpty()) {
+                            Toast.makeText(this@MainActivity, "未采集到有效底噪电平", Toast.LENGTH_SHORT).show()
+                        } else {
+                            samples.sort()
+                            val p75 = samples[(samples.size * 3 / 4).coerceAtMost(samples.lastIndex)]
+                            val target = (p75 + 6f).roundToInt().toFloat().coerceIn(-82f, -38f)
+                            settingsRepo.update { it.copy(silenceDb = target) }
+                            Toast.makeText(
+                                this@MainActivity,
+                                "底噪约 ${p75.roundToInt()} dBFS，已自动设定静音门限为 ${target.roundToInt()} dBFS",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 }
             }
 
-            fun dumpAudioClipNow() {
+            val dumpAudioClipNow: () -> Unit = {
                 scope.launch {
                     val res = withContext(Dispatchers.IO) { controller.dumpRecentAudioClip() }
                     if (res.isSuccess) {

@@ -791,7 +791,6 @@ private fun SettingsTabBody(
             }
 
             SettingsCard("警用电台扩展包 (police_pack.zip)") {
-                val policeInstalled = packs.any { it.id == "police" }
                 when (policeImportState) {
                     is PoliceImportState.Importing -> {
                         val p = policeImportState.progress
