@@ -64,6 +64,7 @@ import com.gtaviradio.subtitles.data.ImportProgress
 import com.gtaviradio.subtitles.data.LanguageMode
 import com.gtaviradio.subtitles.data.MicPolicyOption
 import com.gtaviradio.subtitles.data.ResourcePackInfo
+import com.gtaviradio.subtitles.data.ScenePreset
 import com.gtaviradio.subtitles.data.SensitivityLevel
 import com.gtaviradio.subtitles.data.SubtitleSettings
 import kotlin.math.roundToInt
@@ -98,11 +99,16 @@ fun SettingsSheet(
     policeImportState: PoliceImportState,
     packUpdateStatus: String,
     packUpdateBusy: Boolean,
+    isCalibratingNoise: Boolean = false,
     onImportPoliceZip: () -> Unit,
     onRemovePolicePack: () -> Unit,
     onImportHotUpdate: () -> Unit,
     onOpenDebugPanel: () -> Unit,
     onOpenLanOutput: () -> Unit,
+    onOpenHistory: () -> Unit = {},
+    onOpenOfflineSearch: () -> Unit = {},
+    onCalibrateNoiseFloor: () -> Unit = {},
+    onDumpAudioClip: () -> Unit = {},
     onUpdate: ((SubtitleSettings) -> SubtitleSettings) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -229,11 +235,16 @@ fun SettingsSheet(
                                 policeImportState = policeImportState,
                                 packUpdateStatus = packUpdateStatus,
                                 packUpdateBusy = packUpdateBusy,
+                                isCalibratingNoise = isCalibratingNoise,
                                 onImportPoliceZip = onImportPoliceZip,
                                 onRemovePolicePack = onRemovePolicePack,
                                 onImportHotUpdate = onImportHotUpdate,
                                 onOpenDebugPanel = onOpenDebugPanel,
                                 onOpenLanOutput = onOpenLanOutput,
+                                onOpenHistory = onOpenHistory,
+                                onOpenOfflineSearch = onOpenOfflineSearch,
+                                onCalibrateNoiseFloor = onCalibrateNoiseFloor,
+                                onDumpAudioClip = onDumpAudioClip,
                                 onUpdate = onUpdate
                             )
                         }
@@ -284,11 +295,16 @@ fun SettingsSheet(
                             policeImportState = policeImportState,
                             packUpdateStatus = packUpdateStatus,
                             packUpdateBusy = packUpdateBusy,
+                            isCalibratingNoise = isCalibratingNoise,
                             onImportPoliceZip = onImportPoliceZip,
                             onRemovePolicePack = onRemovePolicePack,
                             onImportHotUpdate = onImportHotUpdate,
                             onOpenDebugPanel = onOpenDebugPanel,
                             onOpenLanOutput = onOpenLanOutput,
+                            onOpenHistory = onOpenHistory,
+                            onOpenOfflineSearch = onOpenOfflineSearch,
+                            onCalibrateNoiseFloor = onCalibrateNoiseFloor,
+                            onDumpAudioClip = onDumpAudioClip,
                             onUpdate = onUpdate
                         )
                     }
@@ -308,15 +324,40 @@ private fun SettingsTabBody(
     policeImportState: PoliceImportState,
     packUpdateStatus: String,
     packUpdateBusy: Boolean,
+    isCalibratingNoise: Boolean,
     onImportPoliceZip: () -> Unit,
     onRemovePolicePack: () -> Unit,
     onImportHotUpdate: () -> Unit,
     onOpenDebugPanel: () -> Unit,
     onOpenLanOutput: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenOfflineSearch: () -> Unit,
+    onCalibrateNoiseFloor: () -> Unit,
+    onDumpAudioClip: () -> Unit,
     onUpdate: ((SubtitleSettings) -> SubtitleSettings) -> Unit
 ) {
+    val policeInstalled = packs.any { it.id == "police" }
     when (tab) {
         SettingsTab.DISPLAY -> {
+            // 场景模式一键预设
+            SettingsCard("场景模式一键预设") {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ScenePreset.entries.forEach { preset ->
+                        OutlinedButton(
+                            onClick = { onUpdate { it.applyPreset(preset, policeInstalled) } }
+                        ) {
+                            Column(horizontalAlignment = Alignment.Start) {
+                                Text(preset.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(preset.desc, color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
             // 实时字幕预览卡片
             SettingsCard("实时预览") {
                 val previewSize = settings.fontSizeSp.coerceIn(16f, 44f)
@@ -379,6 +420,27 @@ private fun SettingsTabBody(
                     onChange = { v -> onUpdate { it.copy(fontSizeSp = v) } }
                 )
                 SliderRow(
+                    label = "英文字号比例",
+                    valueText = "${(settings.enFontScale * 100).roundToInt()}%",
+                    value = settings.enFontScale,
+                    range = 0.55f..1.0f,
+                    onChange = { v -> onUpdate { it.copy(enFontScale = (v * 20f).roundToInt() / 20f) } }
+                )
+                SliderRow(
+                    label = "行距倍率",
+                    valueText = String.format("%.2fx", settings.lineHeightScale),
+                    value = settings.lineHeightScale,
+                    range = 1.08f..1.55f,
+                    onChange = { v -> onUpdate { it.copy(lineHeightScale = (v * 20f).roundToInt() / 20f) } }
+                )
+                SliderRow(
+                    label = "夜间防眩光压暗",
+                    valueText = "${(settings.nightDimAlpha * 100).roundToInt()}%",
+                    value = settings.nightDimAlpha,
+                    range = 0f..0.70f,
+                    onChange = { v -> onUpdate { it.copy(nightDimAlpha = v) } }
+                )
+                SliderRow(
                     label = "字幕底框透明度",
                     valueText = "${(settings.bgOpacity * 100).roundToInt()}%",
                     value = settings.bgOpacity,
@@ -391,6 +453,21 @@ private fun SettingsTabBody(
                     value = settings.horizontalMarginDp,
                     range = 16f..140f,
                     onChange = { v -> onUpdate { it.copy(horizontalMarginDp = v) } }
+                )
+                ToggleRow(
+                    label = "显示说话人标签（DJ / 调度员 / 角色名）",
+                    checked = settings.showSpeakerTag,
+                    onCheckedChange = { c -> onUpdate { it.copy(showSpeakerTag = c) } }
+                )
+                ToggleRow(
+                    label = "待机罪城霓虹时钟 + 音频律动频谱",
+                    checked = settings.showIdleClock,
+                    onCheckedChange = { c -> onUpdate { it.copy(showIdleClock = c) } }
+                )
+                ToggleRow(
+                    label = "防烧屏保护（每分钟微幅像素漂移）",
+                    checked = settings.burnInProtection,
+                    onCheckedChange = { c -> onUpdate { it.copy(burnInProtection = c) } }
                 )
                 ToggleRow(
                     label = "纯黑极简模式（关闭台标与渐变底光）",
@@ -477,6 +554,19 @@ private fun SettingsTabBody(
                     label = "底部快捷栏显示状态与电平条",
                     checked = settings.showStatusPill,
                     onCheckedChange = { c -> onUpdate { it.copy(showStatusPill = c) } }
+                )
+            }
+
+            SettingsCard("鸿蒙平板多任务（前台保活与画中画）") {
+                ToggleRow(
+                    label = "后台音频保活（切出查攻略不中断监听）",
+                    checked = settings.enableBgService,
+                    onCheckedChange = { c -> onUpdate { it.copy(enableBgService = c) } }
+                )
+                ToggleRow(
+                    label = "原生画中画小窗（按 Home 或点小窗自动悬浮）",
+                    checked = settings.enablePipMode,
+                    onCheckedChange = { c -> onUpdate { it.copy(enablePipMode = c) } }
                 )
             }
         }
@@ -610,6 +700,21 @@ private fun SettingsTabBody(
                     range = -85f..-35f,
                     onChange = { v -> onUpdate { it.copy(silenceDb = v) } }
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(onClick = onCalibrateNoiseFloor, enabled = !isCalibratingNoise) {
+                        Text(
+                            if (isCalibratingNoise) "正在采样环境底噪（3秒）…" else "3 秒底噪一键校准门限",
+                            color = Color(0xFF7DD3FC),
+                            fontSize = 12.sp
+                        )
+                    }
+                    OutlinedButton(onClick = onDumpAudioClip) {
+                        Text("抓取最近 10 秒排障音频", color = Color(0xFFFBBF24), fontSize = 12.sp)
+                    }
+                }
                 SliderRow(
                     label = "时间轴微调偏移",
                     valueText = "${settings.syncOffsetMs} ms",
@@ -772,6 +877,23 @@ private fun SettingsTabBody(
         }
 
         SettingsTab.DIAG -> {
+            SettingsCard("历史记录、歌单与离线查库") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onOpenHistory,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9))
+                    ) {
+                        Text("历史与收藏歌单")
+                    }
+                    OutlinedButton(onClick = onOpenOfflineSearch) {
+                        Text("离线检索本地字幕库", color = Color(0xFF7DD3FC))
+                    }
+                }
+            }
+
             SettingsCard("引擎与音频实时诊断") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

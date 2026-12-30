@@ -4,11 +4,13 @@ import android.content.Context
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import com.gtaviradio.subtitles.data.HistoryFavoritesStore
 import com.gtaviradio.subtitles.data.HudStore
 import com.gtaviradio.subtitles.data.PoliceAgencyInfo
 import com.gtaviradio.subtitles.data.PoliceHudReducer
 import com.gtaviradio.subtitles.data.PoliceHudSnapshot
 import com.gtaviradio.subtitles.data.ResourcePackInfo
+import com.gtaviradio.subtitles.data.SessionStats
 import com.gtaviradio.subtitles.data.StationMediaCatalog
 import com.gtaviradio.subtitles.data.SubtitleCue
 import com.gtaviradio.subtitles.data.SubtitleRepository
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -84,7 +87,10 @@ data class SubtitleUiState(
     val policeHud: PoliceHudSnapshot? = null,
     val hudPackReady: Boolean = false,
     val policeAgency: PoliceAgencyInfo? = null,
-    val policeFeed: List<PoliceFeedLine> = emptyList()
+    val policeFeed: List<PoliceFeedLine> = emptyList(),
+    val audioBars: List<Float> = emptyList(),
+    val isClipping: Boolean = false,
+    val sessionStats: SessionStats = SessionStats()
 )
 
 interface CaptureStreamInput {
@@ -100,6 +106,9 @@ class RecognitionController(
     private val engine = NativeEngine()
     private val captureManager = AudioCaptureManager(context.applicationContext)
     private val appContext = context.applicationContext
+    val historyStore = HistoryFavoritesStore(context.applicationContext)
+    private val audioBuffer = AudioCaptureBuffer(seconds = 10)
+    private val capturesDir = File(context.applicationContext.filesDir, "captures")
     @Volatile private var hudStore: HudStore? = null
     private val hudReducer = PoliceHudReducer(expireMs = 90_000L)
     @Volatile private var lastHudSrcText: String = ""
@@ -419,6 +428,25 @@ class RecognitionController(
 
     fun onForegroundResumed() {
         captureManager.onForegroundResumed()
+    }
+
+    /** 一键消星清卡：立刻清空当前警情 HUD 与警用滚屏缓存。 */
+    fun clearPoliceHudAndFeed() {
+        synchronized(stateLock) {
+            hudReducer.clear()
+            currentPoliceHud = null
+            lastHudSrcText = ""
+            policeFeedBuffer.clear()
+        }
+        _uiState.update { it.copy(policeHud = null, policeFeed = emptyList()) }
+    }
+
+    /** 返回当前最近一帧的实时电平（dBFS），用于 3 秒环境底噪自适应校准。 */
+    fun sampleCurrentLevelDb(): Float = synchronized(stateLock) { lastLevelDb }
+
+    /** 将最近 10 秒音频环形缓冲导出为 16kHz WAV + 引擎诊断日志，供排障或局域网下载。 */
+    fun dumpRecentAudioClip(): Result<File> {
+        return audioBuffer.dumpRecentClip(capturesDir, DebugDiagnostics.formatFullClipboardReport())
     }
 
     @Synchronized
@@ -781,6 +809,14 @@ class RecognitionController(
                 currentPoliceAgency = matchedAgency
             }
         }
+        historyStore.recordLine(
+            packId = "police",
+            stationTitle = currentPoliceAgency?.nameZh ?: "警用电台",
+            trackTitle = "",
+            speaker = cue.speaker,
+            zhText = cue.zhText,
+            srcText = cue.srcText
+        )
         if (holdMs > 0L) {
             val feedKey = "${trackN}_${activeIdx}_${cue.zhText}_${cue.srcText}"
             val existingIdx = policeFeedBuffer.indexOfFirst { it.key == feedKey }
@@ -981,6 +1017,16 @@ class RecognitionController(
                 else -> track.title
             }
             val domainTag = if (displayDomain == 1) "前景" else ""
+            if (cue != null && (cue.zhText.isNotBlank() || cue.srcText.isNotBlank())) {
+                historyStore.recordLine(
+                    packId = currentPackId,
+                    stationTitle = station,
+                    trackTitle = track?.title ?: "",
+                    speaker = cue.speaker,
+                    zhText = cue.zhText,
+                    srcText = cue.srcText
+                )
+            }
             _uiState.value = SubtitleUiState(
                 engineState = displaySt,
                 statusMessage = station.ifEmpty { "已锁定" },
@@ -1011,7 +1057,10 @@ class RecognitionController(
                 policeHud = currentPoliceHud,
                 hudPackReady = hudStore != null,
                 policeAgency = currentPoliceAgency,
-                policeFeed = currentFeed
+                policeFeed = currentFeed,
+                audioBars = audioBuffer.snapshotBars(),
+                isClipping = audioBuffer.isRecentlyClipping(),
+                sessionStats = historyStore.stats.value
             )
         } else {
             // 播报自然结束回到待机监听时，不再标红吓人提示“信号丢失”，统一温和展示“监听中”
@@ -1051,7 +1100,10 @@ class RecognitionController(
                 policeHud = currentPoliceHud,
                 hudPackReady = hudStore != null,
                 policeAgency = currentPoliceAgency,
-                policeFeed = currentFeed
+                policeFeed = currentFeed,
+                audioBars = audioBuffer.snapshotBars(),
+                isClipping = audioBuffer.isRecentlyClipping(),
+                sessionStats = historyStore.stats.value
             )
         }
     }
@@ -1071,6 +1123,7 @@ class RecognitionController(
                             tier.id.contains("ext", ignoreCase = true)
                         isExternalWiredInput = external
                         activeTierBadge = "${tier.sampleRate / 1000}k·${tier.channels}ch" + if (external) "·有线" else ""
+                        audioBuffer.configureStream(tier.sampleRate, tier.channels)
                         ensureNativeSessionForStream(tier.sampleRate, tier.channels)
                         sessionLock.write {
                             configureSessionLocked(sessionHandle, currentSettings)
@@ -1079,6 +1132,7 @@ class RecognitionController(
                     }
                     override fun onPcm16Frames(samples: ShortArray, frames: Int) = sessionLock.read {
                         if (!running.get() || frames <= 0) return@read
+                        audioBuffer.pushPcm16(samples, frames)
                         val s = sessionHandle
                         val b = sessionBHandle
                         if (s != 0L) engine.nativePushInterleavedPcm16(s, samples, frames)
@@ -1086,6 +1140,7 @@ class RecognitionController(
                     }
                     override fun onFloatFrames(samples: FloatArray, frames: Int) = sessionLock.read {
                         if (!running.get() || frames <= 0) return@read
+                        audioBuffer.pushFloat(samples, frames)
                         val s = sessionHandle
                         val b = sessionBHandle
                         if (s != 0L) engine.nativePushInterleavedFloat(s, samples, frames)

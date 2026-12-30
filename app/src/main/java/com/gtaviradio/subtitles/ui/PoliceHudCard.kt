@@ -2,11 +2,13 @@ package com.gtaviradio.subtitles.ui
 
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,9 +22,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Checkroom
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -33,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,6 +66,7 @@ import kotlinx.coroutines.delay
 fun PoliceHudCard(
     snapshot: PoliceHudSnapshot?,
     visible: Boolean,
+    onClearHud: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var nowMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -68,10 +74,29 @@ fun PoliceHudCard(
         if (visible && snapshot != null) {
             while (true) {
                 nowMs = SystemClock.elapsedRealtime()
-                delay(5_000L)
+                delay(500L)
             }
         }
     }
+
+    // 高危事件（路障/持武/空中单位）触发 2 秒柔和余光边缘微闪
+    var pulseBright by remember { mutableStateOf(false) }
+    LaunchedEffect(snapshot?.alertPulseToken) {
+        val tok = snapshot?.alertPulseToken ?: 0L
+        if (tok > 0L) {
+            repeat(3) {
+                pulseBright = true
+                delay(320L)
+                pulseBright = false
+                delay(300L)
+            }
+        }
+    }
+    val pulseFactor by animateFloatAsState(
+        targetValue = if (pulseBright) 1f else 0f,
+        animationSpec = tween(260),
+        label = "hudAlertPulse"
+    )
 
     AnimatedVisibility(
         visible = visible && snapshot != null && snapshot.hasContent,
@@ -83,11 +108,21 @@ fun PoliceHudCard(
         val isLost = snap.visualState == "lost" || snap.visualState == "visual_lost"
         val plateBg = Color(0xCC05080A)
         val dividerColor = Color.White.copy(alpha = 0.14f)
-        val strokeColor = when {
-            snap.isAlert -> Color(0xFFED2939).copy(alpha = 0.52f)
+        val baseStroke = when {
+            snap.isAlert -> Color(0xFFED2939).copy(alpha = 0.56f)
             isLost -> Color(0xFF999999).copy(alpha = 0.45f)
             else -> Color.White.copy(alpha = 0.30f)
         }
+        val strokeColor = if (pulseFactor > 0.01f) {
+            Color(0xFFFF3B4E).copy(alpha = (0.56f + 0.42f * pulseFactor).coerceAtMost(0.98f))
+        } else baseStroke
+        val borderWidth = if (pulseFactor > 0.05f) 2.dp else 1.dp
+        val cardProgress = if (snap.cardDurationMs > 0L && snap.cardExpireAtMs > 0L) {
+            ((snap.cardExpireAtMs - nowMs).toFloat() / snap.cardDurationMs.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        val bannerProgress = if (snap.bannerAlert.isNotEmpty() && snap.bannerDurationMs > 0L && snap.bannerExpireAtMs > 0L) {
+            ((snap.bannerExpireAtMs - nowMs).toFloat() / snap.bannerDurationMs.toFloat()).coerceIn(0f, 1f)
+        } else 0f
         val secondaryInk = Color(0xFFC4C4C4)
         val mutedInk = Color(0xFFB5B9C0)
         val clothingHighlight = Color(0xFFD9CFAE)
@@ -118,10 +153,10 @@ fun PoliceHudCard(
                 .widthIn(min = 268.dp, max = 368.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(plateBg)
-                .border(1.dp, strokeColor, RoundedCornerShape(14.dp))
+                .border(borderWidth, strokeColor, RoundedCornerShape(14.dp))
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            // 顶部行：眼睛图标 + 主标题 + 更新时间
+            // 顶部行：眼睛图标 + 主标题 + 更新时间 + 一键消星清卡
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -132,24 +167,42 @@ fun PoliceHudCard(
                     tint = if (isLost) Color(0xFF999999) else Color.White.copy(alpha = 0.90f),
                     modifier = Modifier.size(18.dp)
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = snap.headline,
                     color = if (isLost) Color(0xFFD0D0D0) else Color.White,
-                    fontSize = 17.sp,
+                    fontSize = 16.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
+                    textAlign = TextAlign.Start,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 Text(
                     text = ageText,
                     color = mutedInk,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     maxLines = 1
                 )
+                if (onClearHud != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .clickable(onClick = onClearHud),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "一键消星清卡",
+                            tint = Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
             }
 
             // 细分隔线（仅下方有任意内容时才显示）
@@ -361,32 +414,74 @@ fun PoliceHudCard(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Spacer(Modifier.height(10.dp))
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color(0xC89B1C24))
                             .border(1.dp, Color(0xFFED2939).copy(alpha = 0.85f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.WarningAmber,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = snap.bannerAlert,
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = snap.bannerAlert,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (bannerProgress > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.dp)
+                                    .background(Color.Black.copy(alpha = 0.25f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(bannerProgress)
+                                        .height(2.dp)
+                                        .background(Color(0xFFFFB4B8))
+                                )
+                            }
+                        }
                     }
+                }
+            }
+
+            // 整卡剩余留屏倒计时细进度线
+            if (cardProgress > 0f) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(cardProgress)
+                            .height(2.dp)
+                            .background(
+                                if (snap.isAlert) Color(0xFFED2939).copy(alpha = 0.72f)
+                                else Color(0xFF38BDF8).copy(alpha = 0.65f)
+                            )
+                    )
                 }
             }
         }

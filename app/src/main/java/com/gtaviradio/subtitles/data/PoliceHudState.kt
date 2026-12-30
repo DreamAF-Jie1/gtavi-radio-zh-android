@@ -34,7 +34,12 @@ data class PoliceHudSnapshot(
     val threatLabel: String = "",
     val bannerAlert: String = "",
     val isAlert: Boolean = false,
-    val updatedAtElapsedMs: Long = 0L
+    val updatedAtElapsedMs: Long = 0L,
+    val cardExpireAtMs: Long = 0L,
+    val cardDurationMs: Long = 180_000L,
+    val bannerExpireAtMs: Long = 0L,
+    val bannerDurationMs: Long = 30_000L,
+    val alertPulseToken: Long = 0L
 ) {
     val hasContent: Boolean
         get() = visualLabel.isNotEmpty() || searchLabel.isNotEmpty() || suspectsLabel.isNotEmpty() ||
@@ -103,6 +108,7 @@ class PoliceHudReducer(
     private var bannerUpdatedAtMs: Long = 0L
     private var standdownAtMs: Long = 0L
     private var updatedAtMs: Long = 0L
+    private var alertPulseToken: Long = 0L
 
     fun apply(items: List<PoliceEffectItem>, nowElapsedMs: Long): PoliceHudSnapshot? {
         if (items.isEmpty()) return currentSnapshot(nowElapsedMs)
@@ -165,6 +171,7 @@ class PoliceHudReducer(
                     if (label.isNotEmpty()) {
                         bannerAlert = label
                         bannerUpdatedAtMs = nowElapsedMs
+                        alertPulseToken++
                         touched = true
                     }
                 }
@@ -172,6 +179,7 @@ class PoliceHudReducer(
                     val label = chinese(str(v, "label")).ifEmpty { chinese(str(v, "weaponClass")) }
                     if (label.isNotEmpty()) {
                         threatLabel = if (label.contains("武器") || label.contains("持")) label else "可能携带$label"
+                        alertPulseToken++
                         touched = true
                     }
                 }
@@ -203,6 +211,9 @@ class PoliceHudReducer(
         units.removeAll { it.updatedAtMs > 0L && nowElapsedMs - it.updatedAtMs > unitExpireMs }
 
         val unattributed = clothingList.filter { it.subjectId == "unattributed" }.map { it.text }
+        val activeDuration = if (standdownAtMs > 0L) standdownExpireMs else expireMs
+        val activeExpireAt = if (standdownAtMs > 0L) standdownAtMs + standdownExpireMs else updatedAtMs + expireMs
+        val bExpireAt = if (bannerAlert.isNotEmpty() && bannerUpdatedAtMs > 0L) bannerUpdatedAtMs + bannerExpireMs else 0L
         val snap = PoliceHudSnapshot(
             visualState = visualState,
             visualLabel = visualLabel,
@@ -220,7 +231,12 @@ class PoliceHudReducer(
             threatLabel = threatLabel,
             bannerAlert = bannerAlert,
             isAlert = threatLabel.isNotEmpty() || bannerAlert.isNotEmpty(),
-            updatedAtElapsedMs = updatedAtMs
+            updatedAtElapsedMs = updatedAtMs,
+            cardExpireAtMs = activeExpireAt,
+            cardDurationMs = activeDuration,
+            bannerExpireAtMs = bExpireAt,
+            bannerDurationMs = bannerExpireMs,
+            alertPulseToken = alertPulseToken
         )
         return if (snap.hasContent) snap else null
     }
@@ -313,6 +329,7 @@ class PoliceHudReducer(
             destination = text
             bannerAlert = "路障已设置 · $place"
             bannerUpdatedAtMs = nowMs
+            alertPulseToken++
         } else if (role == "police_destination") {
             destination = text
         } else {
@@ -331,6 +348,9 @@ class PoliceHudReducer(
         ) {
             bannerAlert = if (stage.isNotEmpty()) "$unit$stage" else "${unit}已设置"
             bannerUpdatedAtMs = nowMs
+            alertPulseToken++
+        } else if (unit.contains("空") || unit.contains("直升") || unit.contains("战术") || unit.contains("特警")) {
+            alertPulseToken++
         }
         val existingIdx = units.indexOfFirst { it.unit == unit }
         if (existingIdx >= 0) {

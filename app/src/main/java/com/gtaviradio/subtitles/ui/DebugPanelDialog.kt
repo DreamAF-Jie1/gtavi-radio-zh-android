@@ -57,6 +57,7 @@ import java.util.Locale
 @Composable
 fun DebugPanelDialog(
     onResetProbeCache: () -> Unit,
+    onDumpAudioClip: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val snap by DebugDiagnostics.snapshot.collectAsState()
@@ -101,6 +102,9 @@ fun DebugPanelDialog(
                 ) {
                     OutlinedButton(onClick = { pauseScroll = !pauseScroll }) {
                         Text(if (pauseScroll) "恢复滚动" else "暂停滚动", color = Color.White, fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = onDumpAudioClip) {
+                        Text("抓10秒音频", color = Color(0xFF7DD3FC), fontSize = 12.sp)
                     }
                     OutlinedButton(onClick = {
                         onResetProbeCache()

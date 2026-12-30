@@ -136,17 +136,26 @@ fun LanSubtitleDialog(
                                 }
                             }
                             Text(
-                                "提示：网址末尾加 ?transparent=1 可透明背景，适合 OBS 浏览器源叠加。",
+                                "提示：已升级支持同步警情 HUD 卡、警用 3 条滚屏与 52 张高清台标；网址末尾加 ?transparent=1 可给 OBS 透明叠加，访问 /upload 可从电脑浏览器免数据线拖拽热更新或下载 10 秒排障音频。",
                                 fontSize = 11.sp,
-                                color = Color.White.copy(alpha = 0.6f)
+                                color = Color.White.copy(alpha = 0.68f)
                             )
-                            OutlinedButton(
-                                onClick = {
-                                    val firstUrl = webServerState.urls.first()
-                                    clipboard.setText(AnnotatedString(firstUrl))
-                                    Toast.makeText(context, "已复制: $firstUrl", Toast.LENGTH_SHORT).show()
-                                }
-                            ) { Text("复制网址") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val firstUrl = webServerState.urls.first()
+                                        clipboard.setText(AnnotatedString(firstUrl))
+                                        Toast.makeText(context, "已复制副屏网址: $firstUrl", Toast.LENGTH_SHORT).show()
+                                    }
+                                ) { Text("复制副屏网址") }
+                                OutlinedButton(
+                                    onClick = {
+                                        val upUrl = "${webServerState.urls.first()}/upload"
+                                        clipboard.setText(AnnotatedString(upUrl))
+                                        Toast.makeText(context, "已复制拖拽热更地址: $upUrl", Toast.LENGTH_SHORT).show()
+                                    }
+                                ) { Text("复制热更地址") }
+                            }
                         }
                     }
                 }
